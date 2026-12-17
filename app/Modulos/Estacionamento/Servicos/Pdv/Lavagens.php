@@ -6,6 +6,7 @@ use App\Models\Cliente;
 use App\Models\Empresa;
 use App\Models\FormaPagamento;
 use App\Models\OrdemServico;
+use App\Models\Veiculo;
 use App\Modulos\Estacionamento\Models\Convenio;
 use App\Modulos\Estacionamento\Models\Estadia;
 use App\Modulos\Estacionamento\Models\OrdemEtapa;
@@ -15,6 +16,7 @@ use App\Modulos\Estacionamento\Servicos\Tarifador;
 use App\Modulos\Estacionamento\Servicos\Tarifas;
 use App\Modulos\Estacionamento\Servicos\Vendas;
 use App\Servicos\Baixa;
+use App\Servicos\Cobrancas;
 use App\Servicos\Ordens;
 use App\Support\Atividades;
 use App\Support\Formato;
@@ -108,10 +110,27 @@ class Lavagens
             'valor_ate' => fn (int $m) => $t->calcular($desde, $desde->copy()->addMinutes($m))['valor']];
     }
 
-    /** o que está em aberto na venda para pagar no balcão (sem dono: avulso) e o que já foi pago */
-    private static function abertas(Collection $grupo): Collection
+    /**
+     * O que a entrega pergunta como pagar: o que está em aberto, do avulso ou na conta de um cliente. Fica de fora a
+     * parte do convênio e o que já está numa cobrança (recebe-se pela conta do cliente).
+     */
+    public static function abertas(Collection $grupo): Collection
     {
-        return $grupo->where('situacao', 'aberta')->whereNull('cliente_id')->values();
+        $abertas = $grupo->where('situacao', 'aberta');
+        $conveniados = Convenio::whereIn('id', $abertas->pluck('convenio_id')->filter()->unique()->values())->pluck('cliente_id', 'id');
+
+        return $abertas->filter(fn ($o) => ! $o->cliente_id
+            || (! $o->cobranca_id && ! ($o->convenio_id && (int) $conveniados->get($o->convenio_id) === (int) $o->cliente_id)))->values();
+    }
+
+    /** cliente sugerido em "na conta de": o de quem usou (nunca o convênio) */
+    public static function dono(OrdemServico $o): ?Cliente
+    {
+        $x = self::abertas(Vendas::grupo($o))->first(fn ($x) => $x->cliente_id);
+
+        $id = $x?->cliente_id ?? ($o->veiculo_id ? Veiculo::whereKey($o->veiculo_id)->value('cliente_id') : null);
+
+        return $id ? Cliente::find($id) : null;
     }
 
     /**
@@ -125,8 +144,10 @@ class Lavagens
         $principal = $grupo->first();
         $convenio = $convenioId ? self::convenio($convenioId) : null;
         $itens = [];
-        foreach (self::abertas($grupo) as $x) {
-            $div = Convenios::dividir($convenio, 'servico', (float) $x->valor, 0, null, $x->servico_id);
+        $abertas = self::abertas($grupo);
+        foreach ($abertas as $x) {
+            // excedente de um convênio já aplicado na venda não é dividido de novo
+            $div = Convenios::dividir($x->convenio_id ? null : $convenio, 'servico', (float) $x->valor, 0, null, $x->servico_id);
             $itens[] = ['id' => $x->id, 'descricao' => $x->descricao, 'valor' => (float) $x->valor, 'convenio' => $div['convenio'], 'cliente' => $div['cliente'], 'regra' => $div['regra']];
         }
         $est = self::estadiaDepois($principal, $agora);
@@ -136,7 +157,7 @@ class Lavagens
             $estadia = ['tempo' => $est['tempo'], 'desde' => $est['desde'], 'minutos' => $est['minutos'], 'valor' => $est['valor'], 'convenio' => $div['convenio'], 'cliente' => $div['cliente']];
         }
         $pagas = $grupo->where('situacao', 'paga');
-        $naConta = $grupo->where('situacao', 'aberta')->whereNotNull('cliente_id')->load('cliente:id,nome');
+        $naConta = $grupo->where('situacao', 'aberta')->whereNotIn('id', $abertas->pluck('id'))->load('cliente:id,nome');
         $soma = fn (string $k) => round(collect($itens)->sum($k) + ($estadia[$k] ?? 0), 2);
 
         return [
@@ -197,7 +218,7 @@ class Lavagens
             foreach ($c['itens'] as $i) {
                 $x = $grupo->firstWhere('id', $i['id']);
                 if ($i['convenio'] > 0) {
-                    $x->update(['cliente_id' => $convenio->cliente_id, 'convenio_id' => $convenio->id, 'valor' => $i['convenio'],
+                    $x->update(['cliente_id' => $convenio->cliente_id, 'convenio_id' => $convenio->id, 'valor' => $i['convenio'], 'vencimento' => Convenios::vencimentoDaParte($convenio),
                         'descricao' => mb_substr($x->descricao.' · '.Placa::formatar($x->placa).' (convênio)', 0, 80)]);
                     if ($i['cliente'] > 0) {
                         $doCliente[] = Ordens::lancar(['tipo' => 'servico', 'servico_id' => $x->servico_id, 'principal_id' => $principal->id, 'unidade_id' => $x->unidade_id,
@@ -217,7 +238,7 @@ class Lavagens
                     'etapa' => $principal->etapa];
                 $desc = 'Estadia após a lavagem pronta ('.$e['tempo'].')';
                 if ($e['convenio'] > 0) {
-                    Ordens::lancar($base + ['cliente_id' => $convenio->cliente_id, 'convenio_id' => $convenio->id, 'valor' => $e['convenio'], 'descricao' => mb_substr($desc.' (convênio)', 0, 80)]);
+                    Ordens::lancar(['vencimento' => Convenios::vencimentoDaParte($convenio)] + $base + ['cliente_id' => $convenio->cliente_id, 'convenio_id' => $convenio->id, 'valor' => $e['convenio'], 'descricao' => mb_substr($desc.' (convênio)', 0, 80)]);
                 }
                 if ($e['cliente'] > 0) {
                     $doCliente[] = Ordens::lancar($base + ['convenio_id' => $convenio?->id, 'valor' => $e['cliente'], 'descricao' => mb_substr($desc, 0, 80)]);
@@ -227,8 +248,10 @@ class Lavagens
             $troco = 0.0;
             $total = round(collect($doCliente)->sum(fn ($x) => (float) $x->valor), 2);
             if ($doCliente && $destino === 'conta') {
+                $venc = Cobrancas::proximoVencimento($contaDe);
                 foreach ($doCliente as $x) {
-                    $x->update(['cliente_id' => $contaDe->id]);
+                    // já cobrada: o vencimento é o da cobrança, não muda
+                    $x->update(['cliente_id' => $contaDe->id] + ($x->cobranca_id ? [] : ['vencimento' => $venc]));
                 }
             } elseif ($doCliente) {
                 $pagamento = Baixa::receberNaHora($doCliente, (int) $d['forma_pagamento_id'], (int) ($d['parcelas'] ?? 1));

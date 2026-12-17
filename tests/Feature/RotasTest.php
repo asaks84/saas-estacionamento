@@ -31,7 +31,7 @@ class RotasTest extends TestCase
 
     public function test_permissoes_usadas_nas_rotas_existem_no_catalogo(): void
     {
-        $catalogo = array_merge(['livre'], \App\Models\Nivel::catalogoChaves());
+        $catalogo = array_merge(['livre'], \App\Models\Nivel::todasChaves());
         foreach (Route::getRoutes() as $rota) {
             foreach ($rota->gatherMiddleware() as $m) {
                 if (is_string($m) && str_starts_with($m, 'permissao:')) {

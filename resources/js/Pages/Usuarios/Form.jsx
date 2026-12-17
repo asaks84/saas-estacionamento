@@ -7,7 +7,7 @@ export default function UsuarioForm({ usuario, niveis, unidades }) {
     const { auth } = usePage().props
     const novo = !usuario
     const eu = usuario && usuario.id === auth.usuario.id
-    const { data, setData, post, put, processing, errors } = useForm({
+    const { data, setData, post, put, processing, errors, transform } = useForm({
         nome: usuario?.nome || '',
         login: usuario?.login || '',
         senha: '',
@@ -21,6 +21,8 @@ export default function UsuarioForm({ usuario, niveis, unidades }) {
         acessa_gestao: usuario ? usuario.acessa_gestao : true,
     })
     const gestao = data.acessa_gestao
+    const operador = data.operador_caixa || !gestao // sem a gestão, só resta o PDV
+    transform((d) => ({ ...d, operador_caixa: operador, ...(operador ? {} : { pin: '', pin_confirmation: '' }), ...(gestao ? {} : { senha: '', senha_confirmation: '' }) }))
 
     function salvar(e) {
         e.preventDefault()
@@ -43,6 +45,14 @@ export default function UsuarioForm({ usuario, niveis, unidades }) {
                             : 'Só PDV: sem login e sem senha. Entra no balcão pelo PIN, que ele mesmo escolhe no PDV com um código de cadastro (gerado aqui) ou que você digita abaixo.'}
                     </div>
                     {errors.acessa_gestao && <div className="text-danger small mb-2">{errors.acessa_gestao}</div>}
+                    <div className="form-check form-switch mb-1">
+                        <input className="form-check-input" type="checkbox" role="switch" id="operador_caixa" disabled={!gestao}
+                            checked={operador} onChange={(e) => setData('operador_caixa', e.target.checked)} />
+                        <label className="form-check-label fw-semibold" htmlFor="operador_caixa">Operador do PDV (usa o PIN no balcão)</label>
+                    </div>
+                    {!operador && usuario?.pin && <div className="text-warning-emphasis small mb-2">Ao salvar, o PIN desta pessoa é apagado.</div>}
+                    {errors.operador_caixa && <div className="text-danger small mb-2">{errors.operador_caixa}</div>}
+                    <div className="mb-3" />
                     <div className="row g-2">
                         <div className="col-md-6 col-xl-4">
                     <Campo rotulo="Nome completo" value={data.nome} erro={errors.nome} maxLength={80}
@@ -83,7 +93,7 @@ export default function UsuarioForm({ usuario, niveis, unidades }) {
                     </Campo>
                         </div>
                     </div>
-                    <fieldset className="mb-3">
+                    {operador && <fieldset className="mb-3">
                         <legend className="fs-6 fw-semibold mb-1">PIN do PDV</legend>
                         <div className="form-text mt-0 mb-2">
                             {usuario?.pin ? 'Esta pessoa já tem PIN. Digite outro só para trocar.'
@@ -107,12 +117,7 @@ export default function UsuarioForm({ usuario, niveis, unidades }) {
                                 {usuario.codigo_ate && <span className="small text-muted">Há um código válido até {usuario.codigo_ate}.</span>}
                             </div>
                         )}
-                    </fieldset>
-                    <div className="form-check form-switch mb-2">
-                        <input className="form-check-input" type="checkbox" role="switch" id="operador_caixa"
-                            checked={data.operador_caixa} onChange={(e) => setData('operador_caixa', e.target.checked)} />
-                        <label className="form-check-label" htmlFor="operador_caixa">Operador de caixa (PDV)</label>
-                    </div>
+                    </fieldset>}
                     <div className="form-check form-switch">
                         <input className="form-check-input" type="checkbox" role="switch" id="ativo" disabled={eu}
                             checked={data.ativo} onChange={(e) => setData('ativo', e.target.checked)} />

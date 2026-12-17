@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import TituloPagina from '../../Components/TituloPagina'
 import Janela from '../../Components/Janela'
 import Icone from '../../Components/Icone'
-import EscolhasNota, { EtiquetasNota } from '../../Components/EscolhasNota'
+import EscolhasNota, { EtiquetasNota, escInicial, paraEnvio } from '../../Components/EscolhasNota'
 import { moeda } from '../../lib/formato'
 import { postarJson } from '../../lib/json'
 
@@ -20,7 +20,7 @@ const dataBr = (v) => (v ? v.split('-').reverse().join('/') : '')
 export default function Conferir({ clientes, filtros, origem = 'cobrancas', cobrancas = [], faltando, ambiente, competenciaAtual, aliquota, retFederal }) {
     const [linhas, setLinhas] = useState(() => clientes.map((c) => ({
         ...c, incluir: true, marcados: new Set(c.servicos.map((s) => s.id)), estado: null,
-        esc: { identificar: c.identificar, retido: c.retido && c.pode_reter, retem_federal: retFederal > 0 && c.federal && c.identificar },
+        esc: escInicial(c, retFederal),
     })))
     const [editando, setEditando] = useState(null)
     const [lote, setLote] = useState(null)        // { feitas, total }
@@ -35,7 +35,7 @@ export default function Conferir({ clientes, filtros, origem = 'cobrancas', cobr
 
     const emitirUma = async (l) => {
         mudar(l.id, () => ({ estado: { situacao: 'emitindo' } }))
-        const r = await postarJson('/notas-fiscais/emitir', { ordens: [...l.marcados], ...l.esc })
+        const r = await postarJson('/notas-fiscais/emitir', { ordens: [...l.marcados], ...paraEnvio(l.esc) })
         mudar(l.id, () => ({ estado: r }))
         return r
     }
@@ -87,6 +87,18 @@ export default function Conferir({ clientes, filtros, origem = 'cobrancas', cobr
                                 {st === 'enviando' && <span className="selo selo-aviso">Enviando: confira em Notas</span>}
                             </div>
                             {(st === 'erro' || st === 'rejeitada') && <div className="alert alert-danger py-1 px-2 small mt-2 mb-0">{l.estado.mensagem}</div>}
+                            {st === 'emitida' && l.estado.retencao > 0 && (
+                                <div className={`alert ${l.estado.refazer?.length ? 'alert-warning' : 'alert-info'} py-1 px-2 small mt-2 mb-0`}>
+                                    Imposto Retido no Tomador: {moeda(l.estado.retencao)}, descontado da cobrança do cliente.
+                                    {l.estado.refazer?.map((c) => (
+                                        <div key={c.id}>
+                                            {c.pode
+                                                ? <>A cobrança <Link href={`/cobrancas/${c.id}`}>{c.numero}</Link> já foi emitida sem esse desconto: abra e clique em <strong>Refazer cobrança</strong> (o boleto é cancelado e você gera um novo).</>
+                                                : <>A cobrança <Link href={`/cobrancas/${c.id}`}>{c.numero}</Link> já tem pagamento: o desconto entra na próxima cobrança.</>}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
                             <ul className="list-unstyled small text-muted mb-0 mt-2 ms-4">
                                 {l.servicos.map((s) => (
                                     <li key={s.id} className="d-flex gap-2 align-items-center">

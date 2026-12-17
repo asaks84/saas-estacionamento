@@ -44,6 +44,7 @@ class LavagemController extends Controller
             'servico_id' => ['required', 'integer'],
             'adicionais' => ['nullable', 'array'],
             'adicionais.*' => ['integer'],
+            'valores_adicionais' => ['nullable', 'array'], 'valores_adicionais.*' => ['nullable', 'numeric', 'gt:0', 'max:99999'],
             'valor' => ['nullable', 'numeric', 'gt:0', 'max:99999'],
             'convenio_id' => ['nullable', 'integer'],
             'destino' => ['required', 'in:na_hora,entrega,conta'],

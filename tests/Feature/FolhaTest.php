@@ -166,6 +166,7 @@ class FolhaTest extends TestCase
         $this->assertSame(PlanoContas::porChave('despesa_salarios')->id, $d->conta_id);
         $this->assertSame('2026-10-06', $d->vencimento->toDateString());
         $this->assertNotNull($d->comprovante);
+        $this->assertSame(Funcionario::where('nome', 'FULANO DE TAL')->value('id'), $d->funcionario_id);   // aparece nos pagamentos dele
 
         // de novo: já importado
         $adm->post('/funcionarios/recibos', ['itens' => $itens])->assertSessionHasErrors();
@@ -190,6 +191,7 @@ class FolhaTest extends TestCase
             'pago_em' => '2026-11-08', 'forma_pagamento_id' => $pix->id])->assertSessionHasNoErrors();
         $d = Despesa::where('descricao', 'like', 'Diárias AVULSO UM%')->firstOrFail();
         $this->assertSame(['paga', 240.0, 'Diárias AVULSO UM 07/11 a 08/11 (2 dias)'], [$d->situacao, (float) $d->valor, $d->descricao]);
+        $this->assertSame($f->id, $d->funcionario_id);
         $this->assertSame(0, \App\Servicos\Folha::diariasAPagar()->count());
 
         // diária paga não sai; pagamento cancelado devolve as diárias para "a pagar"

@@ -18,6 +18,7 @@ return [
         'rel_mensalistas' => ['Relatórios de mensalistas', 'Sem valores de receita'],
         'faturamento' => ['Faturamento', 'Recebimentos, contas recebidas e receita'],
         'extrato' => ['Importar extrato bancário', null],
+        'contratos_servico' => ['Contratos de serviço fixo', 'Criar, reajustar e marcar datas (cada data gera uma ordem)'],
         'contas_pagar' => ['Contas a pagar', 'Lançar e pagar despesas, folha e holerites'],
         'resultado' => ['Resultado do mês e fluxo de caixa', 'Receitas e despesas da empresa, lado a lado'],
         'nfse' => ['Notas fiscais (NFS-e)', 'Emitir e cancelar notas e configurar a emissão'],

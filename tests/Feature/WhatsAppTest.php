@@ -170,6 +170,89 @@ class WhatsAppTest extends TestCase
         $this->assertStringContainsString('lista de números permitidos', $b->erro);
     }
 
+    /** "vence hoje" que ficou para trás (a API falhou no dia) não sai depois do vencimento com o texto errado */
+    public function test_vence_hoje_atrasado_nao_sai_depois_do_vencimento(): void
+    {
+        $this->ligar();
+        $this->cobranca(); // vence 20/11
+        Carbon::setTestNow('2026-11-20 10:00');
+        Regua::gerar();
+        $a = Aviso::first();
+        $this->assertSame(0, $a->dias);
+        Http::fake(fn () => Http::response(['messages' => [['id' => 'wamid.X']]]));
+
+        Carbon::setTestNow('2026-11-23 10:00'); // 3 dias depois: a mensagem diria "vence hoje"
+        $this->actingAs($this->a->admin)->get('/avisos')->assertInertia(fn ($p) => $p->where('pendentes.0.impedimento', fn ($t) => str_contains($t, 'Já passou do vencimento')));
+        $this->actingAs($this->a->admin)->post("/avisos/{$a->id}/enviar")->assertSessionHas('erro');
+        $this->assertSame('falha', $a->refresh()->situacao);
+        Http::assertNothingSent();
+
+        // o passo de atraso continua saindo normalmente
+        $novo = Aviso::where('dias', 3)->first();
+        $this->assertNotNull($novo);
+        $this->actingAs($this->a->admin)->post("/avisos/{$novo->id}/enviar")->assertSessionHas('sucesso');
+    }
+
+    /** "vence hoje" enviado e não pago: aviso de atraso na hora, sem esperar a régua e sem repetir o passo depois */
+    public function test_aviso_de_atraso_avulso_depois_do_vence_hoje(): void
+    {
+        $this->cobranca(); // vence 20/11
+        Carbon::setTestNow('2026-11-20 10:00');
+        Regua::gerar();
+        $a = Aviso::first();
+        $this->actingAs($this->a->admin)->post("/avisos/{$a->id}/manual");
+        $this->actingAs($this->a->admin)->get('/avisos')->assertInertia(fn ($p) => $p->where('enviados.0.cabe_atraso', false));
+
+        Carbon::setTestNow('2026-11-21 10:00'); // 1 dia depois: o passo "3 depois" ainda não chegou
+        $this->assertSame(0, Regua::gerar());
+        $this->actingAs($this->a->admin)->get('/avisos')->assertInertia(fn ($p) => $p->where('enviados.0.cabe_atraso', true));
+        $this->actingAs($this->a->admin)->post("/avisos/{$a->id}/atraso")->assertSessionHas('sucesso', 'Aviso de atraso pronto em "Para enviar".');
+        $novo = Aviso::where('dias', 3)->first();
+        $this->assertSame(['pendente', '2026-11-21'], [$novo->situacao, $novo->previsto_para->format('Y-m-d')]);
+        $this->assertStringContainsString('venceu em 20/11/2026 e ainda está em aberto', $novo->texto);
+        $this->actingAs($this->a->admin)->post("/avisos/{$a->id}/atraso")->assertSessionHas('sucesso', 'Esta cobrança já tem aviso de atraso: use "Reenviar" nele.');
+        $this->assertSame(2, Aviso::count());
+
+        // a régua não manda o passo "3 depois" de novo; o de 10 dias sai normal
+        Carbon::setTestNow('2026-11-23 10:00');
+        $this->assertSame(0, Regua::gerar());
+        Carbon::setTestNow('2026-11-30 10:00');
+        $this->assertSame(1, Regua::gerar());
+    }
+
+    /** auditoria de 08/12/2026, achado 4:o mesmo aviso não sai duas vezes (agendador + botão, ou clique duplo) */
+    public function test_aviso_nao_sai_duas_vezes(): void
+    {
+        $this->ligar();
+        $this->cobranca();
+        Regua::gerar();
+        $pedidos = 0;
+        Http::fake(function () use (&$pedidos) {
+            $pedidos++;
+
+            return Http::response(['messages' => [['id' => 'wamid.X'.$pedidos]]]);
+        });
+
+        // duas cópias do mesmo aviso lidas antes do envio, como fazem o agendador e o botão ao mesmo tempo
+        $daRotina = Aviso::first();
+        $doBotao = Aviso::first();
+        $this->assertTrue(Regua::enviar($daRotina));
+        $this->assertFalse(Regua::enviar($doBotao));
+        $this->assertSame(1, $pedidos);
+
+        // enquanto um envio está em andamento (trava pega), o outro não manda
+        Carbon::setTestNow('2026-11-20 10:00');
+        Regua::gerar();
+        $b = Aviso::orderByDesc('id')->first();
+        $trava = \Illuminate\Support\Facades\Cache::lock('whatsapp-aviso-'.$b->id, 120);
+        $this->assertTrue($trava->get());
+        $this->assertFalse(Regua::enviar($b));
+        $this->assertSame(1, $pedidos);
+        $trava->release();
+        $this->assertTrue(Regua::enviar($b));
+        $this->assertSame(2, $pedidos);
+    }
+
     public function test_aviso_enviado_manual_pode_ser_reenviado_pela_api(): void
     {
         $this->ligar();

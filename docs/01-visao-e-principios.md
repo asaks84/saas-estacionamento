@@ -10,9 +10,9 @@ O sistema será refeito em Laravel como um produto completo para o Local Estacio
 - **Uma regra, um lugar.** Tarifa, convênio, proporcional, baixa e cobrança viram serviços únicos no servidor, usados pela gestão, pelo PDV e pelos relatórios.
 - **Tudo configurável por tela.** Nada de nome da empresa, preço, prazo ou regra comercial fixo no código.
 - **Dinheiro sempre rastreável.** Cada centavo tem origem (ordem de serviço), cobrança (agrupa as ordens e gera o boleto), recebimento (pagamento com forma) e responsável (usuário e caixa).
-- **O CodeIgniter atual só recebe correções** até a virada; as mudanças estruturais acontecem direto no sistema novo.
+- **O CodeIgniter ficou só para consulta** desde a virada (24/11/2026).
 
-**Fica para depois do produto pronto:** cadastro de novas empresas, cobrança dos clientes do SaaS, painel de suporte, NFS-e multi-cidade e hospedagem dedicada.
+**Fica para depois do produto pronto:** cadastro de novas empresas, cobrança dos clientes do SaaS, painel de suporte, NFS-e de outras cidades (a do Local já é emitida, ver [16-nfse.md](16-nfse.md)), centro de custo, capacidade de vagas e hospedagem dedicada.
 
 ## Contexto
 

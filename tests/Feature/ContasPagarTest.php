@@ -7,6 +7,7 @@ use App\Models\Despesa;
 use App\Models\DespesaRecorrente;
 use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
+use App\Models\Funcionario;
 use App\Models\PlanoConta;
 use App\Servicos\Despesas;
 use App\Servicos\FormasPagamento;
@@ -94,16 +95,23 @@ class ContasPagarTest extends TestCase
         $banco = ContaFinanceira::where('tipo', 'banco')->first();
         $adm->post("/pagar/{$p[0]->id}/pagar", ['pago_em' => now()->toDateString(), 'forma_pagamento_id' => ''])->assertSessionHasErrors('forma_pagamento_id');
         $adm->post("/pagar/{$p[0]->id}/pagar", ['pago_em' => now()->addDay()->toDateString(), 'forma_pagamento_id' => $pix->id])->assertSessionHasErrors('pago_em');
-        $adm->post("/pagar/{$p[0]->id}/pagar", ['pago_em' => now()->toDateString(), 'valor_pago' => 35.5, 'forma_pagamento_id' => $pix->id, 'conta_financeira_id' => $banco->id])->assertSessionHasNoErrors();
+        $adm->post("/pagar/{$p[0]->id}/pagar", ['pago_em' => now()->toDateString(), 'valor_pago' => 35.5, 'forma_pagamento_id' => $pix->id, 'conta_financeira_id' => $banco->id,
+            'comprovante' => UploadedFile::fake()->create('pix.pdf', 20, 'application/pdf')])->assertSessionHasNoErrors();
         $x = $p[0]->fresh();
         $this->assertSame(['paga', 35.5, $banco->id], [$x->situacao, (float) $x->valor_pago, $x->conta_financeira_id]);
+        // o comprovante do pagamento fica ao lado do boleto, sem tomar o lugar dele
+        $this->assertSame([$p[0]->comprovante, 'nota.pdf', 'pix.pdf'], [$x->comprovante, $x->comprovante_nome, $x->comprovante_pagamento_nome]);
+        Storage::disk('local')->assertExists($x->comprovante_pagamento);
+        $adm->get("/pagar/{$x->id}/comprovante-pagamento")->assertOk();
         $adm->put("/pagar/{$x->id}", ['descricao' => 'X', 'conta_id' => $x->conta_id, 'competencia' => '2026-11', 'vencimento' => '2026-11-20', 'valor' => 1])->assertSessionHasErrors('valor');
         $adm->post("/pagar/{$x->id}/cancelar", ['motivo' => 'teste'])->assertSessionHasErrors('motivo');
 
         // desfazer volta para a pagar; depois cancela com motivo
         $adm->post("/pagar/{$x->id}/desfazer", ['motivo' => ''])->assertSessionHasErrors('motivo');
         $adm->post("/pagar/{$x->id}/desfazer", ['motivo' => 'paguei a conta errada']);
-        $this->assertSame(['aberta', null], [$x->fresh()->situacao, $x->fresh()->valor_pago]);
+        $this->assertSame(['aberta', null, null], [$x->fresh()->situacao, $x->fresh()->valor_pago, $x->fresh()->comprovante_pagamento]);
+        $this->assertNotNull($x->fresh()->comprovante);
+        $adm->get("/pagar/{$x->id}/comprovante-pagamento")->assertNotFound();
         $adm->put("/pagar/{$x->id}", ['descricao' => 'Shampoo 5L', 'conta_id' => $x->conta_id, 'competencia' => '2026-11', 'vencimento' => '2026-11-25', 'valor' => 40])->assertSessionHasNoErrors();
         $this->assertSame(['Shampoo 5L', 40.0], [$x->fresh()->descricao, (float) $x->fresh()->valor]);
         $adm->post("/pagar/{$x->id}/cancelar", ['motivo' => 'devolvido']);
@@ -141,6 +149,44 @@ class ContasPagarTest extends TestCase
         $this->artisan('pagar:gerar-fixas')->assertSuccessful();
         $this->assertSame(5, Despesa::count());   // terminou em março: abril e maio não geram
         $this->assertSame(2500.0, (float) Despesa::where('vencimento', '2027-03-31')->value('valor'));  // já gerada não muda
+    }
+
+    public function test_conta_de_pessoal_leva_o_funcionario(): void
+    {
+        $this->travelTo('2026-12-06 10:00');
+        $joao = Funcionario::create(['nome' => 'JOAO DA SILVA', 'tipo' => 'registrado']);
+        $vt = $this->conta('Benefícios (transporte, alimentação)');
+        $adm = $this->actingAs($this->a->admin);
+        $adm->get('/pagar/nova')->assertInertia(fn ($p) => $p->where('contas', fn ($c) => collect($c)->firstWhere('id', $vt->id)['pessoal'] === true
+            && collect($c)->firstWhere('id', $this->conta('Energia')->id)['pessoal'] === false)->has('funcionarios', 1));
+
+        // vale-transporte do João, já pago
+        $pix = FormaPagamento::where('tipo', 'pix')->first() ?? FormaPagamento::first();
+        $adm->post('/pagar', ['descricao' => 'Vale-transporte dezembro', 'funcionario_id' => $joao->id, 'conta_id' => $vt->id,
+            'competencia' => '2026-12', 'vencimento' => '2026-12-05', 'valor' => 220, 'pago' => true, 'pago_em' => '2026-12-05', 'forma_pagamento_id' => $pix->id])->assertSessionHasNoErrors();
+        $x = Despesa::firstOrFail();
+        $this->assertSame([$joao->id, 'paga'], [$x->funcionario_id, $x->situacao]);
+
+        // em conta fora do grupo Pessoal o funcionário não fica
+        $adm->post('/pagar', ['descricao' => 'Energia', 'funcionario_id' => $joao->id, 'conta_id' => $this->conta('Energia')->id,
+            'competencia' => '2026-12', 'vencimento' => '2026-12-20', 'valor' => 300])->assertSessionHasNoErrors();
+        $this->assertNull(Despesa::where('descricao', 'Energia')->value('funcionario_id'));
+
+        // a lista filtra pelo funcionário e acha pelo nome dele
+        $adm->get("/pagar?estado=todas&funcionario_id={$joao->id}")->assertInertia(fn ($p) => $p->has('despesas.data', 1)->where('despesas.data.0.funcionario.nome', 'JOAO DA SILVA'));
+        $adm->get('/pagar?estado=todas&q=joao')->assertInertia(fn ($p) => $p->has('despesas.data', 1));
+
+        // conta fixa de VT gera as contas do mês já com o funcionário
+        $adm->post('/pagar/fixas', ['descricao' => 'VT João', 'funcionario_id' => $joao->id, 'conta_id' => $vt->id, 'valor' => 220, 'dia_vencimento' => 5, 'inicio' => '2027-01'])->assertSessionHasNoErrors();
+        $this->assertSame([$joao->id], Despesa::where('descricao', 'VT João')->pluck('funcionario_id')->unique()->values()->all());
+
+        // funcionário de outra empresa não entra
+        $b = $this->criarEmpresa('b');
+        app(EmpresaAtual::class)->definir($b->empresa->id);
+        $outro = Funcionario::create(['nome' => 'DE OUTRA EMPRESA', 'tipo' => 'registrado']);
+        app(EmpresaAtual::class)->definir($this->a->empresa->id);
+        $adm->post('/pagar', ['descricao' => 'VT', 'funcionario_id' => $outro->id, 'conta_id' => $vt->id,
+            'competencia' => '2026-12', 'vencimento' => '2026-12-20', 'valor' => 10])->assertSessionHasErrors('funcionario_id');
     }
 
     public function test_inicio_mostra_contas_atrasadas_e_isolamento(): void

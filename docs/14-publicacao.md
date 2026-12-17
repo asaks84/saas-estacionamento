@@ -19,6 +19,7 @@ O roteiro antigo (botão Publicar, estrutura de pastas no servidor, primeira pub
 | Quando | O quê |
 |---|---|
 | todo dia às 6h05 | `pagar:gerar-fixas`: contas fixas a pagar até o mês seguinte |
+| a cada minuto | `inter:emitir`: boletos da fila da emissão em lote; sem o Inter ligado, não faz nada |
 | a cada 10 minutos | `inter:consultar`: boletos do Banco Inter em aberto (baixa dos pagos); sem o Inter ligado, não faz nada |
 | a cada 10 minutos, das 7h às 20h | `whatsapp:regua`: avisos de cobrança do dia |
 | todo dia às 3h10 | `backup:banco`: backup compactado e criptografado do banco em `storage/app/private/backups` |

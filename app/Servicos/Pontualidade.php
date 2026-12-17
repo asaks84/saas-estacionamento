@@ -88,15 +88,15 @@ class Pontualidade
         return round($total, 2);
     }
 
-    /** cobranças em aberto do cliente com desconto valendo hoje (para o balcão e o extrato) */
-    public static function doCliente(int $clienteId): array
+    /** cobranças em aberto do cliente com desconto valendo em $dia (hoje, se vazio; no extrato, o dia do Pix) */
+    public static function doCliente(int $clienteId, ?string $dia = null): array
     {
         if (! self::ativa()) {
             return [];
         }
 
         return Cobranca::with('cliente')->where('cliente_id', $clienteId)->whereIn('situacao', ['aberta', 'parcial'])->get()
-            ->map(fn ($c) => ($p = self::daCobranca($c)) ? ['cobranca' => $c->numero, 'valor' => $p['valor'], 'ate' => $p['ate'], 'ordens' => $p['ordens']] : null)
+            ->map(fn ($c) => ($p = self::daCobranca($c, $dia)) ? ['cobranca' => $c->numero, 'valor' => $p['valor'], 'ate' => $p['ate'], 'ordens' => $p['ordens']] : null)
             ->filter()->values()->all();
     }
 }

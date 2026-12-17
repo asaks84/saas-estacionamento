@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Cliente;
 use App\Models\ExtratoLancamento;
+use App\Models\ExtratoSaidaIgnorada;
 use App\Models\FormaPagamento;
 use App\Models\OrdemServico;
 use App\Models\Servico;
@@ -30,7 +31,7 @@ use Inertia\Response;
  */
 class ExtratoController extends Controller
 {
-    private function chave(string $token): string
+    public static function chave(string $token): string
     {
         return 'extrato:'.app(\App\Support\EmpresaAtual::class)->id().':'.auth()->id().':'.$token;
     }
@@ -94,7 +95,7 @@ class ExtratoController extends Controller
             throw ValidationException::withMessages(['arquivo' => $lido['erro']]);
         }
         $token = Str::random(24);
-        Cache::put($this->chave($token), ['entradas' => $lido['entradas'], 'saidas' => $lido['saidas'], 'arquivo' => $request->file('arquivo')->getClientOriginalName()], now()->addHours(3));
+        Cache::put($this->chave($token), ['entradas' => $lido['entradas'], 'saidas' => $lido['saidas'], 'lista_saidas' => $lido['lista_saidas'], 'arquivo' => $request->file('arquivo')->getClientOriginalName()], now()->addHours(3));
 
         return redirect("/extrato/conferir/{$token}");
     }
@@ -121,7 +122,7 @@ class ExtratoController extends Controller
             $proc = $ja->get($e['id']);
             [$cli, $certeza, $motivo] = $proc ? [null, '', ''] : Extrato::sugerir($e, $clientes);
             if ($cli) {
-                $sugeridos[$cli] = true;
+                $sugeridos[$cli][] = $e['data'];
             }
             $entradas[] = [
                 'indice' => $i,
@@ -142,15 +143,54 @@ class ExtratoController extends Controller
             'arquivo' => $lote['arquivo'],
             'saidas' => $lote['saidas'],
             'boletos' => $lote['boletos'] ?? 0,
-            'lista_saidas' => $lote['lista_saidas'] ?? null,
+            'lista_saidas' => isset($lote['lista_saidas']) ? self::saidas($lote['lista_saidas']) : null,
             'entradas' => $entradas,
-            'clientes' => collect(array_keys($sugeridos))->mapWithKeys(fn ($id) => [$id => $this->dadosCliente($clientes[$id]->id, $clientes[$id]->nome, $abertas->get($id, collect()))]),
+            'clientes' => collect(array_keys($sugeridos))->mapWithKeys(fn ($id) => [$id => $this->dadosCliente($clientes[$id]->id, $clientes[$id]->nome, $abertas->get($id, collect()), $sugeridos[$id])]),
             'formas' => FormaPagamento::where('ativa', true)->orderBy('ordem')->get(['id', 'nome', 'tipo']),
             'servicos' => Servico::where('ativo', true)->where('papel', 'principal')->orderBy('nome')->get(['id', 'nome']),
         ]);
     }
 
-    private function dadosCliente(int $id, string $nome, $ordens): array
+    /**
+     * Saídas conferidas de novo a cada abertura (a conta lançada pelo "Lançar conta paga" já aparece como
+     * registrada) e marcadas as ignoradas (quem e quando), que a tela esconde e deixa reativar.
+     */
+    private static function saidas(array $lista): array
+    {
+        $lista = \App\Servicos\Inter\ExtratoInter::conciliarSaidas($lista);
+        $ign = ExtratoSaidaIgnorada::whereIn('identificador', array_column($lista, 'id'))->get()->keyBy('identificador');
+        foreach ($lista as &$s) {
+            $i = $ign->get($s['id']);
+            $s['ignorada'] = $i ? ['por' => $i->usuario_nome, 'em' => $i->criado_em?->format('Y-m-d H:i')] : null;
+        }
+        unset($s);
+
+        return $lista;
+    }
+
+    /**
+     * Ignora uma saída que não vira conta a pagar (transferência entre contas próprias, aplicação...): não
+     * aparece mais nas conferências. reativar: tira a marca. A saída vem do extrato guardado no servidor.
+     */
+    public function ignorarSaida(Request $request): RedirectResponse
+    {
+        $d = $request->validate(['token' => ['required', 'string', 'size:24'], 'id' => ['required', 'string', 'max:64'], 'reativar' => ['nullable', 'boolean']]);
+        $s = collect(Cache::get($this->chave($d['token']))['lista_saidas'] ?? [])->firstWhere('id', $d['id']);
+        if (! $s) {
+            return back()->with('erro', 'A conferência expirou. Busque o extrato de novo.');
+        }
+        if (! empty($d['reativar'])) {
+            ExtratoSaidaIgnorada::where('identificador', $s['id'])->delete();
+
+            return back();
+        }
+        ExtratoSaidaIgnorada::firstOrCreate(['identificador' => $s['id']], ['data' => $s['data'], 'valor' => $s['valor'], 'descricao' => mb_substr((string) $s['descricao'], 0, 160),
+            'usuario_id' => auth()->id(), 'usuario_nome' => mb_substr((string) auth()->user()->nome, 0, 80), 'criado_em' => now()]);
+
+        return back();
+    }
+
+    private function dadosCliente(int $id, string $nome, $ordens, array $datas): array
     {
         return [
             'id' => $id,
@@ -162,14 +202,17 @@ class ExtratoController extends Controller
             // baixas feitas no sistema atual ainda sem entrada do extrato: a entrada pode ser uma delas
             'importados' => Extrato::importadosLivres($id)->map(fn ($p) => ['data' => $p->recebido_em->format('Y-m-d'), 'valor' => (float) $p->valor])->values(),
             'dias_ja_baixado' => Extrato::DIAS_JA_BAIXADO,
-            'pontualidade' => \App\Servicos\Pontualidade::doCliente($id),
+            // desconto de pontualidade em cada dia de Pix (o mesmo dia que a baixa confere), não o de hoje
+            'pontualidade' => (object) collect($datas)->unique()->mapWithKeys(fn ($d) => [$d => \App\Servicos\Pontualidade::doCliente($id, $d)])->all(),
         ];
     }
 
     /** contas em aberto de um cliente escolhido na conferência */
-    public function cliente(Cliente $cliente): JsonResponse
+    public function cliente(Request $request, Cliente $cliente): JsonResponse
     {
-        return response()->json($this->dadosCliente($cliente->id, $cliente->nome, Baixa::abertas($cliente)));
+        $lote = Cache::get($this->chave((string) $request->string('token')));
+
+        return response()->json($this->dadosCliente($cliente->id, $cliente->nome, Baixa::abertas($cliente), array_column($lote['entradas'] ?? [], 'data')));
     }
 
     public function confirmar(Request $request): RedirectResponse

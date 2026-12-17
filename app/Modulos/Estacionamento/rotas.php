@@ -4,8 +4,10 @@ use App\Modulos\Estacionamento\Http\Controllers\ConvenioController;
 use App\Modulos\Estacionamento\Http\Controllers\EstadiaController;
 use App\Modulos\Estacionamento\Http\Controllers\EtapaLavagemController;
 use App\Modulos\Estacionamento\Http\Controllers\LavagemController;
+use App\Modulos\Estacionamento\Http\Controllers\ModalidadeController;
 use App\Modulos\Estacionamento\Http\Controllers\PatioController;
 use App\Modulos\Estacionamento\Http\Controllers\TarifaController;
+use App\Modulos\Estacionamento\Http\Controllers\ValetContratoController;
 use Illuminate\Support\Facades\Route;
 
 // Rotas da gestão do módulo Estacionamento (carregadas com o grupo "web" por App\Modulos\Modulo).
@@ -55,6 +57,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/convenios/{convenio}/fechar', [ConvenioController::class, 'fechar']);
     });
 
+    // valet do contrato de serviço (o contrato é do núcleo; o bloco do valet na tela dele é daqui)
+    Route::middleware('permissao:contratos_servico')->group(function () {
+        Route::post('/contratos-servico/{contrato}/valet', [ValetContratoController::class, 'ligar']);
+        Route::put('/contratos-servico/{contrato}/valet', [ValetContratoController::class, 'alterar']);
+    });
+
     Route::middleware('permissao:configuracoes')->group(function () {
         Route::get('/configuracoes/etapas', [EtapaLavagemController::class, 'index']);
         Route::post('/configuracoes/etapas', [EtapaLavagemController::class, 'store']);
@@ -70,5 +78,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/configuracoes/tarifas/{tarifa}', [TarifaController::class, 'edit']);
         Route::put('/configuracoes/tarifas/{tarifa}', [TarifaController::class, 'update']);
         Route::delete('/configuracoes/tarifas/{tarifa}', [TarifaController::class, 'destroy']);
+        Route::post('/configuracoes/modalidades', [ModalidadeController::class, 'store']);
+        Route::put('/configuracoes/modalidades/{modalidade}', [ModalidadeController::class, 'update']);
+        Route::delete('/configuracoes/modalidades/{modalidade}', [ModalidadeController::class, 'destroy']);
     });
 });

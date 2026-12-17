@@ -26,15 +26,23 @@ O dia a dia (clientes, estadias, lavagens, receber contas, gerar e imprimir mens
 | Operação | `mensalidade_valor` | Mudar o valor da mensalidade e da primeira cobrança (cortesia) |
 | Operação | `excluir_cadastro` | Remover clientes e veículos |
 | Operação | `aprovar` | Aprovar cadastros da fila de espera |
+| Operação | `pdv_gerente` | Gerente no PDV: cancelar, retirada, suprimento e fechamento do caixa |
+| Operação | `patio_corrigir` | Corrigir no pátio: placa, modelo e tamanho, cancelar e encerrar entradas esquecidas, pendências do PDV |
 | Gestão | `contas_aberto` | Contas em aberto e inadimplência (valores no Início) |
 | Gestão | `rel_mensalistas` | Relatórios de mensalistas (sem receita) |
 | Gestão | `faturamento` | Faturamento: recebimentos, contas recebidas e receita |
 | Gestão | `extrato` | Importar extrato bancário |
 | Gestão | `convenios` | Configurar convênios |
-| Sistema | `configuracoes` | Configurações (cobrança, serviços, veículos, níveis) |
+| Gestão | `contratos_servico` | Contratos de serviço fixo: criar, reajustar, marcar datas, gerar a cobrança de cada data e cancelar datas |
+| Gestão | `contas_pagar` | Contas a pagar: lançar e pagar despesas, folha e recibos |
+| Gestão | `resultado` | Resultado do mês e fluxo de caixa |
+| Gestão | `nfse` | Notas fiscais (NFS-e): emitir, cancelar e configurar |
+| Sistema | `configuracoes` | Configurações: empresa, unidades, níveis de acesso, preços e serviços |
 | Sistema | `usuarios` | Usuários e registro de atividades |
 
-**Propostas para o ERP (confirmar):** `contas_pagar_ver`, `contas_pagar_pagar` (lançar conta ≠ pagar conta), `caixa` (abrir/fechar caixa), `pdv`.
+A lista que vale é a de `config/permissoes.php`; chave nova entra lá e aqui.
+
+**Só o acesso total:** `configuracoes` e `usuarios` (grupo Sistema) não aparecem na tela de níveis e só valem no nível fixo (`Nivel::SO_ACESSO_TOTAL`), mesmo que estejam gravadas num nível comum. Quem cadastra usuários ou mexe nas configurações (níveis, backup, credenciais) consegue dar a si mesmo todas as outras permissões. A tela de backup do Drive fica, além disso, só na empresa dona do servidor, porque o backup é do servidor inteiro (decisão de 08/12/2026).
 
 ## Lições do sistema atual
 

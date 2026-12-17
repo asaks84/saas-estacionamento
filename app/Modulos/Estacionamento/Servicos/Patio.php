@@ -24,7 +24,7 @@ use App\Servicos\Ordens;
  */
 class Patio
 {
-    private const WITH_ESTADIA = ['tipo:id,nome', 'cliente:id,nome', 'convenio.cliente:id,nome', 'pacote:id,nome'];
+    private const WITH_ESTADIA = ['tipo:id,nome', 'cliente:id,nome', 'convenio.cliente:id,nome', 'pacote:id,nome', 'modalidade:id,nome,pede_identificador,contrato_servico_id', 'modalidade.contrato:id,cliente_id', 'modalidade.contrato.cliente:id,nome'];
 
     private static function erro(string $campo, string $msg): never
     {
@@ -45,7 +45,7 @@ class Patio
             }
         }
         $como = match ($e->situacao) {
-            'patio' => $e->pago_entrada > 0 ? 'Diária paga na entrada' : ($e->mensalista ? 'Mensalista' : null),
+            'patio' => $e->pago_entrada > 0 ? 'Pago na entrada '.Formato::moeda($e->pago_entrada) : ($e->mensalista ? 'Mensalista' : null),
             'cancelada' => 'Cancelada',
             default => $e->destino ? Estadia::DESTINOS[$e->destino] : null,
         };
@@ -53,10 +53,12 @@ class Patio
         return [
             'chave' => 'e'.$e->id, 'tipo' => 'estadia', 'id' => $e->id, 'numero' => $e->numero,
             'placa' => $e->rotulo(), 'modelo' => $e->modelo, 'tamanho' => $e->tipo?->nome, 'tipo_id' => $e->tipo_veiculo_id,
+            // para corrigir: só a placa (sem o "ID" do valet) e o identificador
+            'so_placa' => $e->placa ? Placa::formatar($e->placa) : null, 'identificador' => $e->identificador,
             'cliente' => $e->cliente?->nome, 'convenio' => $e->convenio?->cliente?->nome,
             'entrada' => $e->entrada->format('Y-m-d H:i'), 'saida' => $e->saida?->format('Y-m-d H:i'),
             'tempo' => Formato::duracao($e->minutos !== null ? (int) $e->minutos : (int) $e->entrada->diffInMinutes(now())),
-            'servico' => $e->pacote_id ? ($e->pacote?->nome ?? 'Diária') : 'Estadia',
+            'servico' => $e->servico(), 'modalidade_id' => $e->modalidade_id,
             'etapa' => null, 'valor' => $valor, 'estadia' => null, 'a_receber' => 0.0,
             'situacao' => $e->situacao, 'como' => $como, 'ok' => in_array($e->destino, ['pago', 'pago_entrada'], true),
             'obs' => $e->situacao === 'cancelada' ? $e->motivo_cancelamento : $e->observacao,
@@ -127,19 +129,26 @@ class Patio
         return $estadias->concat($lav)->sortBy('entrada')->values();
     }
 
-    /** histórico por data de entrada; filtros: tipo, situacao (patio, finalizada, cancelada), q */
+    /**
+     * histórico por data de entrada; filtros: tipo (todos, estadia, lavagem, normal = só a Estadia normal, m{id} = só
+     * aquela modalidade), situacao (patio, finalizada, cancelada), q
+     */
     public static function historico(string $de, string $ate, string $tipo, string $situacao, string $q): Collection
     {
         $linhas = collect();
+        $modalidade = preg_match('/^m(\d+)$/', $tipo, $m) ? (int) $m[1] : null;
+        $soEstadia = $tipo === 'normal' || $modalidade;
         if ($tipo !== 'lavagem') {
             $linhas = $linhas->concat(Estadia::with(self::WITH_ESTADIA)->whereBetween('entrada', [$de.' 00:00:00', $ate.' 23:59:59'])
+                ->when($tipo === 'normal', fn ($w) => $w->whereNull('modalidade_id'))
+                ->when($modalidade, fn ($w) => $w->where('modalidade_id', $modalidade))
                 ->when($situacao !== 'todas', fn ($w) => $w->where('situacao', $situacao))
                 ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w->where('placa', 'like', '%'.Placa::normalizar($q).'%')
-                    ->orWhere('identificacao', 'like', '%'.$q.'%')->orWhere('modelo', 'like', '%'.$q.'%')
+                    ->orWhere('identificacao', 'like', '%'.$q.'%')->orWhere('modelo', 'like', '%'.$q.'%')->orWhere('identificador', mb_strtoupper($q))
                     ->when(ctype_digit($q), fn ($w) => $w->orWhere('numero', (int) $q))))
                 ->orderByDesc('entrada')->limit(2000)->get()->map(fn ($e) => self::linhaEstadia($e)));
         }
-        if ($tipo !== 'estadia') {
+        if ($tipo !== 'estadia' && ! $soEstadia) {
             $lav = self::lavagens()->whereBetween('criado_em', [$de.' 00:00:00', $ate.' 23:59:59'])
                 ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w->where('placa', 'like', '%'.Placa::normalizar($q).'%')
                     ->orWhere('veiculo_descricao', 'like', '%'.$q.'%')->when(ctype_digit($q), fn ($w) => $w->orWhere('numero', (int) $q))))
@@ -168,7 +177,7 @@ class Patio
 
     // ---------- correções do gerente ----------
 
-    /** corrige placa, modelo e tamanho de quem ainda está no pátio */
+    /** corrige placa, modelo, tamanho e o identificador (valet) de quem ainda está no pátio */
     public static function corrigirEstadia(Estadia $e, array $d): void
     {
         if ($e->situacao !== 'patio') {
@@ -187,10 +196,17 @@ class Patio
         if (array_key_exists('modelo', $d)) {
             $novo['modelo'] = trim((string) $d['modelo']) ?: null;
         }
+        if (array_key_exists('identificador', $d) && $e->identificador !== null) {
+            $idf = Estadia::normalizarIdentificador($d['identificador']) ?? self::erro('identificador', 'O identificador tem até 10 letras ou números.');
+            if ($idf !== $e->identificador && Estadias::identificadorEmUso($idf, (int) $e->modalidade_id, $e->unidade_id, $e->id)) {
+                self::erro('identificador', 'O identificador '.$idf.' está em outro carro no pátio.');
+            }
+            $novo['identificador'] = $idf;
+        }
         if (! empty($d['tipo_veiculo_id']) && (int) $d['tipo_veiculo_id'] !== (int) $e->tipo_veiculo_id) {
             TipoVeiculo::where('ativo', true)->find($d['tipo_veiculo_id']) ?? self::erro('tipo_veiculo_id', 'Tamanho inválido.');
-            if ($e->pacote_id) {
-                self::erro('tipo_veiculo_id', 'Esta estadia tem diária marcada para o tamanho atual: cancele e lance de novo no PDV.');
+            if ($e->temPacote()) {
+                self::erro('tipo_veiculo_id', 'Esta estadia tem preço fechado ('.$e->servico().') para o tamanho atual: cancele e lance de novo no PDV.');
             }
             $novo['tipo_veiculo_id'] = (int) $d['tipo_veiculo_id'];
         }
@@ -213,8 +229,11 @@ class Patio
             self::erro('saida', 'A saída não pode ser no futuro.');
         }
         $motivo = mb_substr(trim((string) $d['motivo']), 0, 200);
-        if (($d['como'] ?? 'sem_receber') === 'conta') {
-            $e = Estadias::sair($e, ['saida' => $saida->format('Y-m-d H:i'), 'destino' => 'conta', 'conta_cliente_id' => $d['conta_cliente_id'] ?? null]);
+        $como = $d['como'] ?? 'sem_receber';
+        if ($como === 'conta' || $como === 'pago') {
+            // "já pagou": saída normal na hora informada, com a baixa pela forma escolhida (o pagamento fica com a data de hoje)
+            $e = Estadias::sair($e, ['saida' => $saida->format('Y-m-d H:i'), 'destino' => $como, 'conta_cliente_id' => $d['conta_cliente_id'] ?? null,
+                'forma_pagamento_id' => $d['forma_pagamento_id'] ?? null, 'parcelas' => $d['parcelas'] ?? 1]);
             $e->update(['observacao' => 'Encerrada pela gestão: '.$motivo]);
 
             return $e;

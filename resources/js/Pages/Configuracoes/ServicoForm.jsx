@@ -57,9 +57,9 @@ export default function ServicoForm({ servico, tipos, unidades, adicionais_dispo
                             <div className="d-flex flex-wrap gap-3">
                                 {adicionais_disponiveis.map((a) => (
                                     <div className="form-check" key={a.id}>
-                                        <input className="form-check-input" type="checkbox" id={`ad-${a.id}`} checked={data.adicionais.includes(a.id)}
+                                        <input className="form-check-input" type="checkbox" id={`servico-extra-${a.id}`} checked={data.adicionais.includes(a.id)}
                                             onChange={(e) => setData('adicionais', e.target.checked ? [...data.adicionais, a.id] : data.adicionais.filter((x) => x !== a.id))} />
-                                        <label className="form-check-label" htmlFor={`ad-${a.id}`}>{a.nome}</label>
+                                        <label className="form-check-label" htmlFor={`servico-extra-${a.id}`}>{a.nome}</label>
                                     </div>
                                 ))}
                             </div>

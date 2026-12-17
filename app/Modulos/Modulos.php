@@ -4,6 +4,7 @@ namespace App\Modulos;
 
 use App\Models\Aparelho;
 use App\Models\Cliente;
+use App\Models\ContratoServico;
 use App\Models\Usuario;
 use Illuminate\Support\Collection;
 
@@ -49,6 +50,39 @@ class Modulos
     public static function compartilhado(?Usuario $usuario): array
     {
         return array_merge([], ...array_map(fn (Modulo $m) => $m->compartilhado($usuario), self::todos()));
+    }
+
+    public static function contratoServico(ContratoServico $contrato): array
+    {
+        return array_merge([], ...array_map(fn (Modulo $m) => $m->contratoServico($contrato), self::todos()));
+    }
+
+    public static function contratoServicoAlterado(ContratoServico $contrato): void
+    {
+        foreach (self::todos() as $m) {
+            $m->contratoServicoAlterado($contrato);
+        }
+    }
+
+    /** modos do aparelho de todos os módulos (ver Modulo::modosPdv) */
+    public static function modosPdv(): array
+    {
+        return array_merge([], ...array_map(fn (Modulo $m) => $m->modosPdv(), self::todos()));
+    }
+
+    /** um modo pelo id (null se vazio ou se não existe mais) */
+    public static function modoPdv(?int $id): ?array
+    {
+        if (! $id) {
+            return null;
+        }
+        foreach (self::modosPdv() as $m) {
+            if ((int) $m['id'] === $id) {
+                return $m;
+            }
+        }
+
+        return null;
     }
 
     public static function pdvInicio(): array

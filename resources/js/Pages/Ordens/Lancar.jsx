@@ -20,6 +20,7 @@ export default function Lancar({ cliente, veiculos, servicos, precos, tipo: tipo
         veiculo_id: veiculos.length === 1 ? veiculos[0].id : '',
         servico_id: '',
         adicionais: [],
+        valores_adicionais: {},
         valor: '',
         descricao: '',
         motivo: '',
@@ -27,7 +28,12 @@ export default function Lancar({ cliente, veiculos, servicos, precos, tipo: tipo
     const veiculo = veiculos.find((v) => v.id === Number(data.veiculo_id))
     const servico = servicos.find((s) => s.id === Number(data.servico_id))
     const preco = (id) => (veiculo ? precos[veiculo.tipo_id]?.[id] ?? null : null)
-    const totalServico = servico ? [servico.id, ...data.adicionais].reduce((s, id) => s + Number((id === servico.id && servico.preco_modo === 'ate' && data.valor !== '' ? data.valor : preco(id)) || 0), 0) : 0
+    // "até": vale o valor digitado (principal em valor, adicionais em valores_adicionais)
+    const valorDe = (id) => {
+        if (id === servico.id) return servico.preco_modo === 'ate' ? data.valor : preco(id)
+        return servico.adicionais.find((a) => a.id === id)?.preco_modo === 'ate' ? data.valores_adicionais[id] : preco(id)
+    }
+    const totalServico = servico ? [servico.id, ...data.adicionais].reduce((s, id) => s + Number(valorDe(id) || 0), 0) : 0
     const tipos = [['servico', 'Lavagem/serviço'], ['estadia', 'Estadia'], ...(pode('contas_editar') ? [['debito', 'Débito'], ['credito', 'Crédito']] : [])]
 
     function adicional(id) {
@@ -60,7 +66,7 @@ export default function Lancar({ cliente, veiculos, servicos, precos, tipo: tipo
                             </Campo>
                             </div>
                             <div className="col-md-6">
-                            <Campo as="select" rotulo="Serviço" value={data.servico_id} onChange={(e) => setData((d) => ({ ...d, servico_id: e.target.value, adicionais: [], valor: '' }))} erro={errors.servico_id || errors.servico}>
+                            <Campo as="select" rotulo="Serviço" value={data.servico_id} onChange={(e) => setData((d) => ({ ...d, servico_id: e.target.value, adicionais: [], valores_adicionais: {}, valor: '' }))} erro={errors.servico_id || errors.servico}>
                                 <option value="">Escolha</option>
                                 {servicos.map((s) => <option key={s.id} value={s.id}>{s.nome}{preco(s.id) !== null ? ` · ${s.preco_modo === 'ate' ? 'até ' : ''}${moeda(preco(s.id))}` : ''}</option>)}
                             </Campo>
@@ -73,9 +79,17 @@ export default function Lancar({ cliente, veiculos, servicos, precos, tipo: tipo
                                 <fieldset className="mb-3">
                                     <legend className="fs-6 fw-semibold">Adicionais</legend>
                                     {servico.adicionais.map((a) => (
-                                        <div key={a.id} className="form-check">
-                                            <input className="form-check-input" type="checkbox" id={`ad-${a.id}`} checked={data.adicionais.includes(a.id)} onChange={() => adicional(a.id)} />
-                                            <label className="form-check-label" htmlFor={`ad-${a.id}`}>{a.nome}{preco(a.id) !== null ? ` · ${moeda(preco(a.id))}` : ' · sem preço para este tipo'}</label>
+                                        <div key={a.id}>
+                                            <div className="form-check">
+                                                <input className="form-check-input" type="checkbox" id={`servico-extra-${a.id}`} checked={data.adicionais.includes(a.id)} onChange={() => adicional(a.id)} />
+                                                <label className="form-check-label" htmlFor={`servico-extra-${a.id}`}>{a.nome}{preco(a.id) !== null ? ` · ${a.preco_modo === 'ate' ? 'até ' : ''}${moeda(preco(a.id))}` : ' · sem preço para este tipo'}</label>
+                                            </div>
+                                            {a.preco_modo === 'ate' && data.adicionais.includes(a.id) && preco(a.id) !== null && (
+                                                <div className="ms-4" style={{ maxWidth: '16rem' }}>
+                                                    <CampoValor rotulo={`Valor de ${a.nome} (até ${moeda(preco(a.id))})`} value={data.valores_adicionais[a.id] ?? ''}
+                                                        onChange={(v) => setData('valores_adicionais', { ...data.valores_adicionais, [a.id]: v })} erro={errors[`valores_adicionais.${a.id}`]} />
+                                                </div>
+                                            )}
                                         </div>
                                     ))}
                                     {errors.adicionais && <div className="text-danger small">{errors.adicionais}</div>}

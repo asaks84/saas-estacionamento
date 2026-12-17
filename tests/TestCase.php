@@ -40,7 +40,7 @@ abstract class TestCase extends BaseTestCase
             $unidade = Unidade::create(['nome' => 'Principal']);
             $niveis = [
                 'admin' => Nivel::create(['nome' => 'Administrador', 'fixo' => true, 'permissoes' => []]),
-                'gerente' => Nivel::create(['nome' => 'Gerente', 'permissoes' => ['configuracoes', 'desconto']]),
+                'gerente' => Nivel::create(['nome' => 'Gerente', 'permissoes' => ['convenios', 'desconto']]),
                 'operador' => Nivel::create(['nome' => 'Operador', 'permissoes' => []]),
             ];
             $usuarios = [];

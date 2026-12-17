@@ -17,6 +17,7 @@ use App\Http\Controllers\CobrancaController;
 use App\Http\Controllers\CobrancaPublicaController;
 use App\Http\Controllers\ContaController;
 use App\Http\Controllers\ContratoController;
+use App\Http\Controllers\ContratoServicoController;
 use App\Http\Controllers\DespesaController;
 use App\Http\Controllers\EmpresaController;
 use App\Http\Controllers\ExtratoController;
@@ -133,8 +134,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/avisos/{aviso}/manual', [AvisoController::class, 'manual']);
         Route::post('/avisos/{aviso}/enviar', [AvisoController::class, 'enviar']);
         Route::post('/avisos/{aviso}/dispensar', [AvisoController::class, 'dispensar']);
+        Route::post('/avisos/{aviso}/atraso', [AvisoController::class, 'atraso']);
         Route::get('/cobrancas/gerar', [CobrancaController::class, 'gerar']);
         Route::post('/cobrancas/gerar', [CobrancaController::class, 'emitirLote']);
+        Route::get('/cobrancas/impressao', [CobrancaController::class, 'impressao']);
         Route::get('/cobrancas/imprimir', [CobrancaController::class, 'imprimir']);
         Route::get('/cobrancas/{cobranca}', [CobrancaController::class, 'show']);
         Route::post('/cobrancas/{cobranca}/boleto', [BoletoController::class, 'emitir']);
@@ -150,6 +153,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/clientes/{cliente}/estornos', [ContaController::class, 'estornoCliente']);
         Route::post('/estornos/{estorno}/desfazer', [ContaController::class, 'desfazerEstorno']);
         Route::post('/cobrancas/{cobranca}/cancelar', [CobrancaController::class, 'cancelar']);
+        Route::post('/cobrancas/{cobranca}/refazer', [CobrancaController::class, 'refazer']); // imposto retido na nota
         Route::post('/boletos/{boleto}/cancelar', [BoletoController::class, 'cancelar']);
     });
 
@@ -174,6 +178,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/extrato/inter', [ExtratoController::class, 'inter']);
         Route::get('/extrato/conferir/{token}', [ExtratoController::class, 'conferir']);
         Route::post('/extrato/confirmar', [ExtratoController::class, 'confirmar']);
+        Route::post('/extrato/saidas/ignorar', [ExtratoController::class, 'ignorarSaida']);
         Route::get('/extrato/resultado/{token}', [ExtratoController::class, 'resultado']);
         Route::get('/extrato/cliente/{cliente}', [ExtratoController::class, 'cliente']);
     });
@@ -229,6 +234,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/pagar/{despesa}/desfazer', [DespesaController::class, 'desfazer']);
         Route::post('/pagar/{despesa}/cancelar', [DespesaController::class, 'cancelar']);
         Route::get('/pagar/{despesa}/comprovante', [DespesaController::class, 'comprovante']);
+        Route::get('/pagar/{despesa}/comprovante-pagamento', [DespesaController::class, 'comprovantePagamento']);
         Route::get('/fornecedores', [FornecedorController::class, 'index']);
         Route::post('/fornecedores', [FornecedorController::class, 'store']);
         Route::put('/fornecedores/{fornecedor}', [FornecedorController::class, 'update']);
@@ -242,6 +248,19 @@ Route::middleware('auth')->group(function () {
         Route::post('/funcionarios/diarias/pagar', [FuncionarioController::class, 'pagarDiarias']);
         Route::delete('/funcionarios/diarias/{diaria}', [FuncionarioController::class, 'removerDiaria']);
         Route::put('/funcionarios/{funcionario}', [FuncionarioController::class, 'update']);
+    });
+
+    // contratos de serviço fixo: cada data marcada gera uma ordem; a cobrança de cada ordem sai à parte
+    Route::middleware('permissao:contratos_servico')->group(function () {
+        Route::get('/contratos-servico', [ContratoServicoController::class, 'index']);
+        Route::get('/contratos-servico/novo', [ContratoServicoController::class, 'create']);
+        Route::post('/contratos-servico', [ContratoServicoController::class, 'store']);
+        Route::get('/contratos-servico/{contrato}', [ContratoServicoController::class, 'show']);
+        Route::put('/contratos-servico/{contrato}', [ContratoServicoController::class, 'update']);
+        Route::post('/contratos-servico/{contrato}/reajustar', [ContratoServicoController::class, 'reajustar']);
+        Route::post('/contratos-servico/{contrato}/datas', [ContratoServicoController::class, 'marcar']);
+        Route::post('/contratos-servico/{contrato}/ordens/{ordem}/cobranca', [ContratoServicoController::class, 'cobranca']);
+        Route::post('/contratos-servico/{contrato}/ordens/{ordem}/cancelar', [ContratoServicoController::class, 'cancelar']);
     });
 
     Route::middleware('permissao:configuracoes')->group(function () {
@@ -281,6 +300,7 @@ Route::middleware('auth')->group(function () {
         Route::put('/configuracoes/aparelhos/{aparelho}', [AparelhoController::class, 'update']);
         Route::post('/configuracoes/aparelhos/{aparelho}/codigo', [AparelhoController::class, 'codigo']);
         Route::post('/configuracoes/aparelhos/{aparelho}/desativar', [AparelhoController::class, 'desativar']);
+        Route::put('/configuracoes/aparelhos/{aparelho}/modo', [AparelhoController::class, 'modo']);
         Route::get('/configuracoes/whatsapp/mensagens', [MensagemController::class, 'index']);
         Route::post('/configuracoes/whatsapp/mensagens', [MensagemController::class, 'store']);
         Route::put('/configuracoes/whatsapp/mensagens/{mensagem}', [MensagemController::class, 'update']);

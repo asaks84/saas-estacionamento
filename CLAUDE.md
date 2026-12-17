@@ -6,7 +6,7 @@
 > - Planejamento e decisões da venda em `docs/saas/` (comece por `docs/saas/01-plano-comercializacao.md`); decisão do SaaS entra em `docs/saas/02-decisoes.md`.
 > - **Sem publicação** (decisão de 25/11/2026): nada fica no ar por enquanto. Não há workflow de publicação nem scripts de servidor no repositório; a publicação será configurada de novo no servidor futuro do SaaS (`docs/14-publicacao.md`).
 > - Pasta local: `C:\wamp64\www\saas`, com banco e `.env` próprios (nunca o banco nem o `.env` do Local).
-> - **Repositório independente** (decisão de 25/11/2026): não recebe correções de outro repositório (o remoto `upstream` foi retirado). O remoto `origin` é o `saas-estacionamento`. A migração do Local para o SaaS fica sem prazo.
+> - **Repositório independente** (decisão de 25/11/2026): não recebe correções de outro repositório por merge (o remoto `upstream` foi retirado). Exceção (28/11/2026): funcionalidades novas do ERP Local (`C:\wamp64\www\erplocal`) que sirvam ao SaaS são trazidas à mão, adaptadas aos módulos; o que for só do Local (nome de tela, texto do cliente) fica genérico aqui. O remoto `origin` é o `saas-estacionamento`. A migração do Local para o SaaS fica sem prazo.
 > - **Vários produtos SaaS, um repositório:** núcleo comum + módulos por ramo em `app/Modulos/<Nome>` e `resources/js/Modulos/<Nome>` (hoje só o Estacionamento). O núcleo nunca chama classe de módulo direto (só por `App\Modulos\Modulos`); o que for só de um ramo vai para o módulo. Guia completo, incluindo como criar um módulo: `docs/saas/04-multiplos-produtos.md`.
 
 # Regras do projeto

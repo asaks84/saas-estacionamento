@@ -23,6 +23,8 @@ class Empresa extends Modelo
         'periodos' => ['Diurno', 'Noturno', '24 horas'],
         'pausa_taxa_tipo' => 'valor',
         'pausa_taxa_valor' => 0,
+        // mensalidade nova mais barata que uma encerrada nestes dias (mesmo veículo ou cliente) exige mensalidade_valor
+        'mensalidade_recadastro_dias' => 60,
         'cobranca_instrucoes' => '',
     ];
 

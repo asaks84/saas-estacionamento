@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Cliente;
 use App\Models\Cobranca;
+use App\Models\ContratoServico;
 use App\Models\Empresa;
 use App\Models\Estorno;
 use App\Models\FormaPagamento;
@@ -50,6 +51,7 @@ class ClienteController extends Controller
             ->through(fn (Cliente $c) => [
                 'id' => $c->id,
                 'nome' => $c->nome,
+                'nome_fantasia' => $c->nome_fantasia,
                 'documento' => Documento::formatar($c->documento),
                 'celular' => $c->celular ?: $c->telefone,
                 'veiculos' => $c->veiculos->map->rotulo()->values(),
@@ -72,7 +74,7 @@ class ClienteController extends Controller
         $doc = Documento::limpar($texto);
 
         return $q->where(function ($w) use ($texto, $placa, $doc) {
-            $w->where('clientes.nome', 'like', '%'.$texto.'%');
+            $w->where('clientes.nome', 'like', '%'.$texto.'%')->orWhere('clientes.nome_fantasia', 'like', '%'.$texto.'%');
             if (ctype_digit($texto)) {
                 $w->orWhere('clientes.id', (int) $texto);
             }
@@ -98,7 +100,7 @@ class ClienteController extends Controller
             ->map(fn (Cliente $c) => [
                 'id' => $c->id,
                 'nome' => $c->nome,
-                'detalhe' => trim('Cód. '.$c->id.' · '.$c->veiculos->map->rotulo()->implode(', '), ' ·'),
+                'detalhe' => trim('Cód. '.$c->id.($c->nome_fantasia ? ' · '.$c->nome_fantasia : '').' · '.$c->veiculos->map->rotulo()->implode(', '), ' ·'),
             ]);
 
         return response()->json($lista);
@@ -124,11 +126,13 @@ class ClienteController extends Controller
 
         return Inertia::render('Clientes/Show', [
             'cliente' => [
-                ...$cliente->only(['id', 'nome', 'email', 'telefone', 'celular', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'dia_vencimento', 'observacoes', 'ativo', 'nao_recebe_avisos']),
+                ...$cliente->only(['id', 'nome', 'nome_fantasia', 'email', 'telefone', 'celular', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'dia_vencimento', 'observacoes', 'ativo', 'nao_recebe_avisos', 'nf_tomador', 'nf_nome']),
+                'nf_documento' => $cliente->nf_documento ? Documento::formatar($cliente->nf_documento) : null,
                 'documento' => Documento::formatar($cliente->documento),
                 'cliente_desde' => $cliente->cliente_desde?->format('Y-m-d'),
                 'convenio' => $cliente->convenio?->ativo ? $cliente->convenio->resumo() : null,
                 'regras_boleto' => $cliente->regras_boleto,
+                'boleto_com_cobranca' => (bool) $cliente->boleto_com_cobranca,
                 'desconto_pontualidade' => $cliente->desconto_pontualidade === null ? null : (float) $cliente->desconto_pontualidade,
                 'anonimizado_em' => $cliente->anonimizado_em?->format('d/m/Y'),
             ],
@@ -166,6 +170,8 @@ class ClienteController extends Controller
                 ]),
             ]),
             'pagadores' => $cliente->pagadores->map->only(['id', 'nome', 'documento', 'conta']),
+            'contratos_servico' => ContratoServico::with('valores')->where('cliente_id', $cliente->id)->orderByDesc('ativo')->orderBy('descricao')->get()
+                ->map(fn ($c) => ['id' => $c->id, 'descricao' => $c->descricao, 'valor' => $c->valorEm(now()), 'ativo' => $c->ativo]),
             // dinheiro (etapa 3)
             'abertas' => Baixa::abertas($cliente)->map(fn ($o) => OrdemController::linha($o)),
             'total_aberto' => Baixa::totalAberto($cliente),
@@ -283,9 +289,10 @@ class ClienteController extends Controller
 
         return Inertia::render('Clientes/Form', [
             'cliente' => [
-                ...$cliente->only(['id', 'nome', 'email', 'telefone', 'celular', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'dia_vencimento', 'observacoes', 'nao_recebe_avisos',
-                    'nf_tomador', 'nf_iss_retido', 'nf_retem_federal']),
+                ...$cliente->only(['id', 'nome', 'nome_fantasia', 'email', 'telefone', 'celular', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'dia_vencimento', 'observacoes', 'nao_recebe_avisos',
+                    'nf_tomador', 'nf_iss_retido', 'nf_retem_federal', 'nf_nome']),
                 'documento' => Documento::formatar($cliente->documento),
+                'nf_documento' => $cliente->nf_documento ? Documento::formatar($cliente->nf_documento) : '',
                 'cliente_desde' => $cliente->cliente_desde?->format('Y-m-d'),
             ],
             'dia_padrao' => Empresa::atual()->config('dia_vencimento_padrao'),
@@ -418,6 +425,7 @@ class ClienteController extends Controller
     {
         $request->merge([
             $prefixo.'documento' => Documento::limpar($request->input($prefixo.'documento')),
+            $prefixo.'nf_documento' => Documento::limpar($request->input($prefixo.'nf_documento')),
             $prefixo.'cep' => preg_replace('/\D/', '', (string) $request->input($prefixo.'cep')) ?: null,
             $prefixo.'telefone' => preg_replace('/\D/', '', (string) $request->input($prefixo.'telefone')) ?: null,
             $prefixo.'celular' => preg_replace('/\D/', '', (string) $request->input($prefixo.'celular')) ?: null,
@@ -426,6 +434,7 @@ class ClienteController extends Controller
         $empresa = app(EmpresaAtual::class)->id();
         $dados = $request->validate([
             $prefixo.'nome' => ['required', 'string', 'max:100'],
+            $prefixo.'nome_fantasia' => ['sometimes', 'nullable', 'string', 'max:100'],
             $prefixo.'documento' => ['nullable', 'string', function ($attr, $valor, $falha) {
                 if (! Documento::valido($valor)) {
                     $falha('CPF ou CNPJ inválido. Confira os números.');
@@ -448,15 +457,25 @@ class ClienteController extends Controller
             $prefixo.'nf_tomador' => ['sometimes', 'boolean'],
             $prefixo.'nf_iss_retido' => ['sometimes', 'boolean'],
             $prefixo.'nf_retem_federal' => ['sometimes', 'boolean'],
+            // dados de nota fiscal diferentes do cadastro: "mesmo do cadastro" desmarcado pede CPF/CNPJ e nome
+            $prefixo.'nf_outro' => ['sometimes', 'boolean'],
+            $prefixo.'nf_documento' => ['exclude_unless:'.$prefixo.'nf_outro,true', 'required', 'string', function ($attr, $valor, $falha) {
+                if (! Documento::valido($valor)) {
+                    $falha('CPF ou CNPJ da nota inválido. Confira os números.');
+                }
+            }],
+            $prefixo.'nf_nome' => ['exclude_unless:'.$prefixo.'nf_outro,true', 'required', 'string', 'max:150'],
         ], [
             $prefixo.'documento.unique' => 'Este CPF/CNPJ já está cadastrado em outro cliente.',
+            $prefixo.'nf_documento.required' => 'Informe o CPF/CNPJ da nota, ou marque "mesmo do cadastro".',
+            $prefixo.'nf_nome.required' => 'Informe o nome completo da nota, ou marque "mesmo do cadastro".',
         ]);
         $sem = [];
         foreach ($dados as $k => $v) {
             $sem[substr($k, strlen($prefixo))] = $v;
         }
         // nomes e endereço em maiúsculas, como no sistema atual
-        foreach (['nome', 'logradouro', 'complemento', 'bairro', 'cidade'] as $campo) {
+        foreach (['nome', 'nome_fantasia', 'nf_nome', 'logradouro', 'complemento', 'bairro', 'cidade'] as $campo) {
             if (isset($sem[$campo])) {
                 $sem[$campo] = mb_strtoupper(trim($sem[$campo]));
             }
@@ -470,6 +489,20 @@ class ClienteController extends Controller
         }
         if (array_key_exists('nf_tomador', $sem) && ! $sem['nf_tomador']) {
             $sem['nf_iss_retido'] = $sem['nf_retem_federal'] = false;
+        }
+        // dados de nota: vazios = os do cadastro; sem tomador na nota não há o que guardar. ISS retido pede o endereço,
+        // que é o do cliente: com outro tomador (sem endereço) não há retenção.
+        if (array_key_exists('nf_outro', $sem)) {
+            if (! $sem['nf_outro'] || ! ($sem['nf_tomador'] ?? false)) {
+                $sem['nf_documento'] = $sem['nf_nome'] = null;
+            } else {
+                $sem['nf_iss_retido'] = false;
+            }
+            unset($sem['nf_outro']);
+        }
+        // nome fantasia só para CNPJ
+        if (array_key_exists('nome_fantasia', $sem) && (strlen((string) ($sem['documento'] ?? '')) !== 14 || $sem['nome_fantasia'] === '')) {
+            $sem['nome_fantasia'] = null;
         }
 
         return $sem;

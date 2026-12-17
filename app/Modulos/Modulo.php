@@ -4,6 +4,7 @@ namespace App\Modulos;
 
 use App\Models\Aparelho;
 use App\Models\Cliente;
+use App\Models\ContratoServico;
 use App\Models\Usuario;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
@@ -92,6 +93,15 @@ abstract class Modulo extends ServiceProvider
         return [];
     }
 
+    /** contrato de serviço: dados a mais para a tela do contrato (ex.: o valet do estacionamento) */
+    public function contratoServico(ContratoServico $contrato): array
+    {
+        return [];
+    }
+
+    /** contrato de serviço alterado (ex.: contrato desativado desliga o valet dele) */
+    public function contratoServicoAlterado(ContratoServico $contrato): void {}
+
     // ---- PDV (o app do celular é um só; cada módulo encaixa as telas dele em resources/js/Modulos/<Nome>/pdv/index.js) ----
 
     /** números do Início do PDV (chave => valor), ex.: carros no pátio */
@@ -102,6 +112,16 @@ abstract class Modulo extends ServiceProvider
 
     /** modo sem internet: a parte do módulo na cópia que o celular guarda (chave => valor) */
     public function pdvPacote(Aparelho $aparelho): array
+    {
+        return [];
+    }
+
+    /**
+     * Modos do aparelho: a gestão pode prender um aparelho do PDV num modo do módulo (ex.: "Só Valet X"); ele só faz
+     * aquilo e tem caixa próprio. O id fica em aparelhos.modalidade_id e caixas.modalidade_id.
+     * Lista de ['id' => int, 'nome' => string, 'ativa' => bool] (inclui os inativos, para mostrar o nome).
+     */
+    public function modosPdv(): array
     {
         return [];
     }

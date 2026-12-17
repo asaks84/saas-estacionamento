@@ -24,7 +24,7 @@ export default function ConveniosIndex({ convenios }) {
                                         {c.fechar && (
                                             <div className="mt-1 d-flex flex-wrap align-items-center gap-2">
                                                 <span className="selo selo-aviso">Fechar: {c.fechar.itens} conta(s), {moeda(c.fechar.total)}</span>
-                                                <button type="button" className="btn btn-sm btn-outline-dark" onClick={() => router.post(`/convenios/${c.id}/fechar`)}>Gerar cobrança</button>
+                                                <button type="button" className="btn btn-sm btn-dark" onClick={() => router.post(`/convenios/${c.id}/fechar`)}>Gerar cobrança</button>
                                             </div>
                                         )}
                                     </td>

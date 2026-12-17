@@ -3,8 +3,8 @@
 namespace App\Models\Concerns;
 
 /**
- * Dados de veículo (marca, modelo, cor, identificação, descrição) sempre em maiúsculas,
- * venham do PDV, do cadastro, do link público ou da importação. O modelo lista as colunas em $maiusculas.
+ * Dados de veículo (marca, modelo, cor, identificação, descrição) e de cliente (nome e endereço) sempre em
+ * maiúsculas, venham do PDV, do cadastro, do link público ou da importação. O modelo lista as colunas em $maiusculas.
  */
 trait Maiusculas
 {

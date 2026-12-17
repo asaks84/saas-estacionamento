@@ -43,7 +43,7 @@ class PdvCaixaTest extends TestCase
         $t->tipos()->attach($this->a->tipo->id);
         Pins::definir($this->a->operador, '4831');
         Pins::definir($this->a->gerente, '5072');
-        $this->a->niveis->gerente->update(['permissoes' => ['configuracoes', 'desconto', 'pdv_gerente']]);
+        $this->a->niveis->gerente->update(['permissoes' => ['convenios', 'desconto', 'pdv_gerente']]);
         $ap = Aparelhos::novoCodigo(Aparelho::create(['nome' => 'Balcão']));
         $this->token = $this->postJson('/api/pdv/parear', ['codigo' => $ap])->assertOk()->json('token');
         app(EmpresaAtual::class)->definir($this->a->empresa->id);

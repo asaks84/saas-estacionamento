@@ -21,6 +21,7 @@ Comece pela visão, depois o modelo de dados e as regras de negócio.
 | 13 | [Desenvolvimento](13-desenvolvimento.md) | Organização do código, regras de cada tela nova, testes e comandos |
 | 14 | [Publicação](14-publicacao.md) | Sem publicação por enquanto; o que o servidor futuro precisa ter; agendamentos |
 | 15 | [Plano do PDV (etapa 8)](15-plano-pdv.md) | Ponto de partida, escopo da 1ª versão, ordem de construção, decisões em aberto |
+| 16 | [NFS-e](16-nfse.md) | Nota fiscal pelo Sistema Nacional: como funciona, configuração, o que falta |
 | 17 | [Auditoria de segurança](17-auditoria-seguranca.md) | Auditorias feitas, achados e situação de cada um |
 
 **Projeto SaaS** (só neste repositório, `saas-estacionamento`):
@@ -31,5 +32,6 @@ Comece pela visão, depois o modelo de dados e as regras de negócio.
 | S02 | [Decisões do SaaS](saas/02-decisoes.md) | Decisões da venda, com data e motivo |
 | S03 | [Suporte com IA](saas/03-suporte-com-ia.md) | Até onde dá para dar suporte usando IA e o que precisa existir antes |
 | S04 | [Vários produtos SaaS](saas/04-multiplos-produtos.md) | Núcleo comum e módulos por ramo: estrutura de pastas, como criar um módulo, o que ainda liga o núcleo ao estacionamento |
+| S05 | [Precificação (rascunho)](saas/05-precificacao.md) | Mercado, planos, WhatsApp por pacotes, custos, viabilidade e opções de implantação, com a planilha |
 
 Origem: documento "Local — Arquitetura do produto (Laravel)" (https://claude.ai/artifact/3SxbV1v1KN3sKg6X4uX7te), exportado em 09/11/2026. **A partir daqui, a fonte oficial é esta pasta `docs/`.**

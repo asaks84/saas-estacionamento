@@ -184,20 +184,59 @@ export function dividirConvenio(conv, valor, minutos, valorAte) {
     return { convenio: pago, desconto: 0, cliente: redondo(valor - pago), regra: regra + (pago < valor ? '; o excedente fica com quem usou' : '') }
 }
 
+/** Tarifador::fimDoPacote: em noites, 00h do dia seguinte à última noite; em horas, entrada + duração; sem limite, null */
+export function fimDoPacote(entrada, minutos, noites) {
+    const e = minutosDe(entrada)
+    if (noites > 0) return e - (((e % 1440) + 1440) % 1440) + (noites + 1) * 1440
+    if (minutos > 0) return e + minutos
+    return null
+}
+
+/** Tarifador::pacoteFechado: preço fechado da modalidade + excedente pela tabela normal desde o fim do pacote */
+export function pacoteFechado(pacote, normal, entrada, saida) {
+    const e = minutosDe(entrada)
+    const s = minutosDe(saida)
+    if (s < e) throw new Error('A saída precisa ser depois da entrada.')
+    let valor = redondo(Number(pacote.valor))
+    const detalhes = [`${pacote.nome}: ${moeda(valor)}`]
+    const fim = fimDoPacote(entrada, parseInt(pacote.duracao || 0, 10) || null, parseInt(pacote.noites || 0, 10) || null)
+    if (fim !== null && s > fim) {
+        if (!normal) throw new Error('Passou do pacote e não há tabela de estadia para cobrar o excedente.')
+        const ex = normal.calcular(textoDe(fim), saida)
+        valor = redondo(valor + ex.valor)
+        const f = textoDe(fim)
+        detalhes.push(`Excedente de ${duracao(ex.minutos)} (desde ${f.slice(8, 10)}/${f.slice(5, 7)} ${f.slice(11, 16)}): ${moeda(ex.valor)}`, ...ex.detalhes)
+    }
+    return { valor, minutos: s - e, detalhes }
+}
+
 /**
- * Estadias::calcular no celular. e: { entrada, valor_pacote, pacote_id, pago_entrada }; tabela: { id, nome, regras };
+ * Estadias::calcular no celular. e: { entrada, valor_pacote, pacote_id, pago_entrada; na modalidade: modalidade_id,
+ * modalidade_nome, pacote_nome, pacote_duracao_min, pacote_noites }; tabela: { id, nome, regras } (a da Estadia normal);
  * conv: convênio do pacote ({ nome, regra }) ou null. Mesmo formato da resposta /estadias/{id}/calculo.
  */
 export function calcularEstadia(e, saida, tabela, conv) {
     if (!tabela) throw new Error('Não há tabela de estadia para este tamanho de veículo.')
     if (minutosDe(saida) < minutosDe(e.entrada)) throw new Error(`A saída precisa ser depois da entrada.`)
     const t = new Tarifador(tabela.regras)
-    const r = t.calcular(e.entrada, saida)
-    if (e.pacote_id && Number(e.valor_pacote || 0) > r.valor) {
-        r.valor = redondo(Number(e.valor_pacote))
-        r.detalhes = [...r.detalhes, `Diária marcada na entrada: ${moeda(r.valor)}`]
+    const temPacote = e.valor_pacote !== null && e.valor_pacote !== undefined
+    const ate = (min) => textoDe(minutosDe(e.entrada) + min)
+    let r
+    let valorAte
+    if (e.modalidade_id && temPacote) {
+        // modalidade: o convênio "até X horas" cobre o que a modalidade daria até X horas
+        const pacote = { nome: `${e.modalidade?.nome || e.modalidade_nome || ''} ${e.pacote_nome || 'Diária'}`.trim(), valor: e.valor_pacote, duracao: e.pacote_duracao_min, noites: e.pacote_noites }
+        r = pacoteFechado(pacote, t, e.entrada, saida)
+        valorAte = (min) => pacoteFechado(pacote, t, e.entrada, ate(min)).valor
+    } else {
+        r = t.calcular(e.entrada, saida)
+        if (temPacote && Number(e.valor_pacote || 0) > r.valor) {
+            r.valor = redondo(Number(e.valor_pacote))
+            r.detalhes = [...r.detalhes, `Diária marcada na entrada: ${moeda(r.valor)}`]
+        }
+        valorAte = (min) => t.calcular(e.entrada, ate(min)).valor
     }
-    const div = dividirConvenio(conv, r.valor, r.minutos, (min) => t.calcular(e.entrada, textoDe(minutosDe(e.entrada) + min)).valor)
+    const div = dividirConvenio(conv, r.valor, r.minutos, valorAte)
     const pagoEntrada = Number(e.pago_entrada || 0)
     return {
         saida,

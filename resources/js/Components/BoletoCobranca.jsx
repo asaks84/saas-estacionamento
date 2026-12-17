@@ -74,7 +74,7 @@ export default function BoletoCobranca({ cobranca, boletos, inter, emAberto, fal
     const anteriores = boletos.filter((b) => b !== atual)
     const podeGerar = inter && !atual && ['aberta', 'parcial'].includes(cobranca.situacao) && emAberto >= 2.5
     // em emissão: consulta o Inter a cada 5 s, por até 2 minutos, sem precisar clicar em Atualizar
-    const esperando = atual?.situacao === 'em_processamento'
+    const esperando = atual?.situacao === 'em_processamento' && !atual.sem_resposta
     const [tentativas, setTentativas] = useState(0)
     useEffect(() => {
         if (!esperando || tentativas >= 24) return
@@ -97,6 +97,9 @@ export default function BoletoCobranca({ cobranca, boletos, inter, emAberto, fal
                 {atual && pode('contas_editar') && <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => { form.reset(); setCancelar(atual) }}>Cancelar boleto</button>}
             </div>
             <div className="card-body">
+                {cobranca.boleto_na_fila && !atual && <div className="alert aviso-neutro small">Boleto na fila: sai nos próximos minutos. Recarregue a página para ver.</div>}
+                {!cobranca.boleto_na_fila && cobranca.boleto_erro && !atual && <div className="alert alert-warning small">O boleto não saiu: {cobranca.boleto_erro}</div>}
+                {atual?.sem_resposta && <div className="alert alert-warning small">{atual.erro || 'O Inter ainda não confirmou este boleto. Se continuar assim, confira no Inter antes de cancelar e gerar outro.'}</div>}
                 {atual && errors.boleto && <div className="alert alert-danger small">{errors.boleto}</div>}
                 {atual && (
                     <>

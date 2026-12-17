@@ -12,7 +12,6 @@ use App\Support\Placa;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -39,7 +38,7 @@ class OrdemController extends Controller
                     if ($placa && strlen($placa) >= 3) {
                         $w->orWhere('placa', 'like', '%'.$placa.'%');
                     }
-                    $w->orWhereHas('cliente', fn ($c) => $c->where('nome', 'like', '%'.$q.'%'));
+                    $w->orWhereHas('cliente', fn ($c) => $c->where('nome', 'like', '%'.$q.'%')->orWhere('nome_fantasia', 'like', '%'.$q.'%'));
                 });
             })
             ->when($f['tipo'] ?? null, fn ($w, $t) => $w->where('tipo', $t))
@@ -92,7 +91,7 @@ class OrdemController extends Controller
             'veiculos' => $veiculos->map(fn (Veiculo $v) => ['id' => $v->id, 'rotulo' => $v->rotulo(), 'tipo_id' => $v->tipo_veiculo_id, 'tipo' => $v->tipo?->nome]),
             'servicos' => $servicos->where('papel', 'principal')->values()->map(fn (Servico $s) => [
                 'id' => $s->id, 'nome' => $s->nome, 'preco_modo' => $s->preco_modo,
-                'adicionais' => $s->adicionais->map(fn ($a) => ['id' => $a->id, 'nome' => $a->nome])->values(),
+                'adicionais' => $s->adicionais->map(fn ($a) => ['id' => $a->id, 'nome' => $a->nome, 'preco_modo' => $a->preco_modo])->values(),
             ]),
             'precos' => $precos,
             'tipo' => in_array(request('tipo'), ['servico', 'estadia', 'debito', 'credito']) ? request('tipo') : 'servico',
@@ -112,6 +111,7 @@ class OrdemController extends Controller
             'servico_id' => ['exclude_unless:tipo,servico', 'required', 'integer'],
             'adicionais' => ['exclude_unless:tipo,servico', 'array'],
             'adicionais.*' => ['integer'],
+            'valores_adicionais' => ['exclude_unless:tipo,servico', 'nullable', 'array'], 'valores_adicionais.*' => ['nullable', 'numeric', 'gt:0', 'max:99999'],
             'valor' => [$tipo === 'servico' ? 'nullable' : 'required', 'numeric', 'gt:0', 'max:99999'],
             'descricao' => ['nullable', 'string', 'max:80'],
             'motivo' => [in_array($tipo, ['debito', 'credito']) ? 'required' : 'nullable', 'string', 'max:200'],
@@ -121,7 +121,7 @@ class OrdemController extends Controller
             $veiculo = Veiculo::where('cliente_id', $cliente->id)->findOrFail($d['veiculo_id']);
             $servico = Servico::where('papel', 'principal')->findOrFail($d['servico_id']);
             $adicionais = Servico::whereIn('id', $d['adicionais'] ?? [])->get()->all();
-            $ordens = Ordens::lancarServico($veiculo, $servico, $adicionais, $d['data'], isset($d['valor']) ? (float) $d['valor'] : null);
+            $ordens = Ordens::lancarServico($veiculo, $servico, $adicionais, $d['data'], isset($d['valor']) ? (float) $d['valor'] : null, (array) ($d['valores_adicionais'] ?? []));
             $msg = count($ordens) > 1 ? count($ordens).' serviços lançados.' : 'Serviço lançado.';
         } else {
             $padrao = ['estadia' => 'Estadia avulsa', 'debito' => 'Débito', 'credito' => 'Crédito'][$d['tipo']];

@@ -20,11 +20,6 @@ class SefinNacional
         'restrita' => 'https://sefin.producaorestrita.nfse.gov.br/SefinNacional',
     ];
 
-    public const BASES_ADN = [
-        'producao' => 'https://adn.nfse.gov.br',
-        'restrita' => 'https://adn.producaorestrita.nfse.gov.br',
-    ];
-
     private array $temporarios = [];
 
     private ?array $arquivos = null;
@@ -71,17 +66,6 @@ class SefinNacional
     public function evento(string $chave, string $xmlAssinado): array
     {
         return self::ler($this->post(self::BASES[$this->ambiente()].'/nfse/'.$chave.'/eventos', ['pedidoRegistroEventoXmlGZipB64' => base64_encode(gzencode(AssinaturaXml::comDeclaracao($xmlAssinado)))]));
-    }
-
-    /** PDF da nota (DANFSe), do Ambiente de Dados Nacional */
-    public function danfse(string $chave): string
-    {
-        $r = $this->http()->accept('application/pdf')->get(self::BASES_ADN[$this->ambiente()].'/danfse/'.$chave);
-        if (! $r->successful()) {
-            throw new RuntimeException('O Sistema Nacional não devolveu o PDF agora (HTTP '.$r->status().'). Tente de novo em alguns minutos.');
-        }
-
-        return $r->body();
     }
 
     /** conecta com o certificado (só confere a conexão e o certificado) */

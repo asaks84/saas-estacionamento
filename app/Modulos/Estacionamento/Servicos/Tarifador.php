@@ -86,6 +86,50 @@ class Tarifador
         return ['valor' => $r['valor'], 'minutos' => $min, 'detalhes' => $r['detalhes']];
     }
 
+    /**
+     * Fim do preço fechado de uma modalidade: em noites, 00h do dia seguinte à última noite (noites = data de saída −
+     * data de entrada, sem olhar a hora); em horas, entrada + duração; sem limite, null.
+     */
+    public static function fimDoPacote(CarbonInterface $entrada, ?int $minutos, ?int $noites): ?CarbonInterface
+    {
+        return match (true) {
+            $noites > 0 => $entrada->copy()->startOfDay()->addDays($noites + 1),
+            $minutos > 0 => $entrada->copy()->addMinutes($minutos),
+            default => null,
+        };
+    }
+
+    /**
+     * Estadia de modalidade (Cruzeiro, Valet…): preço fechado do pacote, mesmo saindo antes; passando do fim do pacote,
+     * soma o excedente (do fim até a saída) pela tabela de Estadia normal ($normal). Ver docs/05-regras-de-negocio.md.
+     *
+     * @param  array{nome: string, valor: float|string, duracao?: ?int, noites?: ?int}  $pacote
+     * @return array{valor: float, minutos: int, detalhes: string[]}
+     */
+    public static function pacoteFechado(array $pacote, ?self $normal, CarbonInterface|string $entrada, CarbonInterface|string $saida): array
+    {
+        $e = $entrada instanceof CarbonInterface ? $entrada : Carbon::parse($entrada);
+        $s = $saida instanceof CarbonInterface ? $saida : Carbon::parse($saida);
+        if ($s->lt($e)) {
+            throw new \InvalidArgumentException('A saída precisa ser depois da entrada.');
+        }
+        $min = intdiv($s->getTimestamp() - $e->getTimestamp(), 60);
+        $valor = round((float) $pacote['valor'], 2);
+        $detalhes = [$pacote['nome'].': '.Formato::moeda($valor)];
+        $fim = self::fimDoPacote($e, (int) ($pacote['duracao'] ?? 0) ?: null, (int) ($pacote['noites'] ?? 0) ?: null);
+        if ($fim && $s->gt($fim)) {
+            if (! $normal) {
+                throw new \InvalidArgumentException('Passou do pacote e não há tabela de estadia para cobrar o excedente.');
+            }
+            $ex = $normal->calcular($fim, $s);
+            $valor = round($valor + $ex['valor'], 2);
+            $detalhes[] = 'Excedente de '.Formato::duracao($ex['minutos']).' (desde '.$fim->format('d/m H:i').'): '.Formato::moeda($ex['valor']);
+            array_push($detalhes, ...$ex['detalhes']);
+        }
+
+        return ['valor' => $valor, 'minutos' => $min, 'detalhes' => $detalhes];
+    }
+
     /** Valor só pelo tempo de permanência (sem as janelas de horário). */
     public function porMinutos(int $min): array
     {

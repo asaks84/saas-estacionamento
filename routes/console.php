@@ -11,6 +11,9 @@ use Illuminate\Support\Facades\Schedule;
 // Contas fixas: gera as contas a pagar até o mês seguinte (também é feito ao abrir Contas a pagar).
 Schedule::call(fn () => Artisan::call('pagar:gerar-fixas'))->name('pagar:gerar-fixas')->dailyAt('06:05');
 
+// Banco Inter: gera os boletos da fila (emissão em lote), um por vez e com limite de tempo. Fila vazia, não faz nada.
+Schedule::call(fn () => Artisan::call('inter:emitir'))->name('inter:emitir')->everyMinute()->withoutOverlapping(10);
+
 // Banco Inter: consulta os boletos em aberto a cada 10 minutos (baixa dos pagos, cancela os de
 // cobranças já resolvidas). Sem Inter configurado e ligado, não faz nada.
 Schedule::call(fn () => Artisan::call('inter:consultar'))->name('inter:consultar')->everyTenMinutes()->withoutOverlapping(15);

@@ -76,7 +76,8 @@ class DadosPessoais
             'gerado_em' => now()->format('d/m/Y H:i'),
             'controlador' => ['nome' => $empresa?->razao_social ?: $empresa?->nome, 'cnpj' => $empresa && Documento::valido($empresa->documento) ? Documento::formatar($empresa->documento) : null],
             'cadastro' => [
-                'codigo' => $c->id, 'nome' => $c->nome, 'documento' => $c->documento ? Documento::formatar($c->documento) : null,
+                'codigo' => $c->id, 'nome' => $c->nome, 'nome_fantasia' => $c->nome_fantasia, 'documento' => $c->documento ? Documento::formatar($c->documento) : null,
+                'nota_fiscal_em_nome_de' => $c->nf_documento ? trim($c->nf_nome.' · '.Documento::formatar($c->nf_documento)) : null,
                 'telefone' => $c->telefone, 'celular' => $c->celular, 'email' => $c->email,
                 'endereco' => trim(implode(', ', array_filter([$c->logradouro, $c->numero, $c->complemento, $c->bairro]))) ?: null,
                 'cidade' => trim(implode(' - ', array_filter([$c->cidade, $c->uf]))) ?: null, 'cep' => $c->cep,
@@ -137,10 +138,10 @@ class DadosPessoais
             $pagamentos = DB::table('pagamentos')->where('cliente_id', $c->id)->pluck('id');
             $nulos = fn (array $cols) => array_fill_keys($cols, null);
 
-            DB::table('clientes')->where('id', $c->id)->update($nulos(['documento', 'telefone', 'celular', 'email', 'cep', 'logradouro', 'numero',
+            DB::table('clientes')->where('id', $c->id)->update($nulos(['documento', 'nome_fantasia', 'nf_documento', 'nf_nome', 'telefone', 'celular', 'email', 'cep', 'logradouro', 'numero',
                 'complemento', 'bairro', 'cidade', 'uf', 'cidade_ibge', 'cidade_ibge_cep', 'observacoes', 'regras_boleto', 'campos_locais'])
                 + ['nome' => $rotulo, 'nao_recebe_avisos' => true, 'nf_tomador' => false, 'nf_iss_retido' => false, 'nf_retem_federal' => false,
-                    'ativo' => false, 'anonimizado_em' => now(), 'atualizado_em' => now()]);
+                    'boleto_com_cobranca' => false, 'ativo' => false, 'anonimizado_em' => now(), 'atualizado_em' => now()]);
             DB::table('veiculos')->whereIn('id', $veiculos)->update($nulos(['placa', 'identificacao', 'marca', 'modelo', 'cor']) + ['ativo' => false]);
             DB::table('veiculo_placas')->whereIn('veiculo_id', $veiculos)->delete();
             DB::table('ordens_servico')->where('cliente_id', $c->id)->update($nulos(['placa', 'veiculo_descricao', 'celular']));

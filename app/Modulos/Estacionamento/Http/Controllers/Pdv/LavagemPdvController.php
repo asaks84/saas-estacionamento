@@ -35,16 +35,15 @@ class LavagemPdvController extends Controller
         $grupo = Vendas::grupo($p);
         $p = $grupo->first()->loadMissing(['tipoVeiculo:id,nome', 'cliente:id,nome', 'veiculo:id,modelo']);
         $etapas = EtapasLavagem::ativas();
-        $abertas = $grupo->where('situacao', 'aberta');
         $prox = Lavagens::proximaEtapa($p->etapa ?? EtapasLavagem::PRIMEIRA);
 
         return [
             'id' => $p->id, 'numero' => $p->numero, 'codigo' => $p->uuid,
             'placa' => $p->placa ? Placa::formatar($p->placa) : null, 'modelo' => $p->veiculo_descricao ?: $p->veiculo?->modelo,
-            'tipo' => $p->tipoVeiculo?->nome, 'cliente' => $p->cliente?->only(['id', 'nome']),
+            'tipo' => $p->tipoVeiculo?->nome, 'cliente' => Lavagens::dono($p)?->only(['id', 'nome']),
             'servicos' => $grupo->where('situacao', '<>', 'cancelada')->map(fn ($o) => $o->descricao)->values(),
             'total' => round((float) $grupo->where('situacao', '<>', 'cancelada')->sum('valor'), 2),
-            'pago' => $abertas->whereNull('cliente_id')->isEmpty(),
+            'pago' => Lavagens::abertas($grupo)->isEmpty(),
             'etapa' => $p->etapa, 'etapa_nome' => $etapas[$p->etapa] ?? EtapaLavagem::where('chave', $p->etapa)->value('nome') ?? ucfirst((string) $p->etapa),
             'proxima' => $prox ? ['chave' => $prox, 'nome' => $etapas[$prox]] : null,
             'pronta' => $p->etapa === Lavagens::etapaPronta(),
@@ -74,7 +73,7 @@ class LavagemPdvController extends Controller
         return response()->json([
             'tipos' => $tipos,
             'servicos' => $servicos->map(fn ($s) => ['id' => $s->id, 'nome' => $s->nome, 'preco_modo' => $s->preco_modo, 'precos' => $preco($s->id),
-                'adicionais' => $s->adicionais->map(fn ($a) => ['id' => $a->id, 'nome' => $a->nome, 'precos' => $preco($a->id)])->values()])->values(),
+                'adicionais' => $s->adicionais->map(fn ($a) => ['id' => $a->id, 'nome' => $a->nome, 'preco_modo' => $a->preco_modo, 'precos' => $preco($a->id)])->values()])->values(),
             'formas' => FormaPagamento::where('ativa', true)->where('tipo', '<>', 'nao_informada')->orderBy('ordem')->get(['id', 'nome', 'tipo', 'parcelas_max']),
             'convenios' => Convenios::paraEscolher('servico'),
             'estadia_depois' => Lavagens::regraEstadia(),
@@ -122,6 +121,7 @@ class LavagemPdvController extends Controller
             'celular' => ['nullable', 'string', 'max:20'],
             'servico_id' => ['required', 'integer'],
             'adicionais' => ['nullable', 'array'], 'adicionais.*' => ['integer'],
+            'valores_adicionais' => ['nullable', 'array'], 'valores_adicionais.*' => ['nullable', 'numeric', 'gt:0', 'max:99999'],
             'valor' => ['nullable', 'numeric', 'gt:0', 'max:99999'],
             'pagar_agora' => ['nullable', 'boolean'],
             'forma_pagamento_id' => ['nullable', 'integer'],

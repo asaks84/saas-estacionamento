@@ -179,4 +179,62 @@ class ExtratoInterTest extends TestCase
         $r = ExtratoInter::buscar('2026-11-07', '2026-11-14', $this->transacoes());
         $this->assertArrayHasKey('T1', ExtratoInter::parecidos($r['entradas']));
     }
+
+    /** saídas do CSV (Nubank) aparecem para conferir, e "Lançar conta paga" vem preenchido e volta para o extrato */
+    public function test_saida_do_csv_vira_conta_paga_preenchida_e_volta_ao_extrato(): void
+    {
+        $csv = "Data,Valor,Identificador,Descrição\n"
+            ."12/11/2026,250.00,E1,Transferência recebida pelo Pix - MARIA DA SILVA - •••.068.258-•• - BANCO (0104)\n"
+            ."13/11/2026,-89.90,S1,Pagamento de boleto efetuado - CPFL PAULISTA\n";
+        $arquivo = \Illuminate\Http\UploadedFile::fake()->createWithContent('NU_123_01NOV2026_14NOV2026.csv', $csv);
+        $nubank = \App\Models\ContaFinanceira::create(['nome' => 'Nubank', 'tipo' => 'banco', 'ativa' => true, 'ordem' => 9]);
+        $adm = $this->actingAs($this->a->admin);
+        $url = $adm->post('/extrato', ['arquivo' => $arquivo])->assertRedirect()->headers->get('Location');
+        $token = basename($url);
+        $adm->get($url)->assertInertia(fn ($p) => $p->has('entradas', 1)->has('lista_saidas', 1)
+            ->where('lista_saidas.0.valor', 89.9)->where('lista_saidas.0.registro', null));
+
+        // o formulário vem com valor, data, descrição, paga e a conta do banco; a saída é lida do servidor
+        $adm->get("/pagar/nova?extrato={$token}&saida=S1")->assertInertia(fn ($p) => $p->component('Pagar/Form')
+            ->where('do_extrato.valor', 89.9)->where('do_extrato.data', '2026-11-13')->where('do_extrato.conta_financeira_id', $nubank->id)
+            ->where('do_extrato.descricao', 'Pagamento de boleto efetuado - CPFL PAULISTA')->where('do_extrato.voltar', '/extrato/conferir/'.$token));
+        $adm->get("/pagar/nova?extrato={$token}&saida=OUTRA")->assertInertia(fn ($p) => $p->where('do_extrato', null));
+
+        $pix = \App\Models\FormaPagamento::where('tipo', 'pix')->first();
+        $adm->post('/pagar', ['descricao' => 'Energia', 'conta_id' => PlanoContas::lancaveis()->first()['id'], 'competencia' => '2026-11', 'vencimento' => '2026-11-13',
+            'valor' => 89.90, 'pago' => true, 'pago_em' => '2026-11-13', 'forma_pagamento_id' => $pix->id, 'conta_financeira_id' => $nubank->id,
+            'voltar' => '/extrato/conferir/'.$token])->assertRedirect('/extrato/conferir/'.$token);
+        // de volta à conferência, a saída já aparece registrada
+        $adm->get($url)->assertInertia(fn ($p) => $p->where('lista_saidas.0.registro.tipo', 'despesa'));
+
+        // endereço de volta que não é a conferência: vai para a lista de contas
+        $adm->post('/pagar', ['descricao' => 'Outra', 'conta_id' => PlanoContas::lancaveis()->first()['id'], 'competencia' => '2026-11', 'vencimento' => '2026-11-13',
+            'valor' => 10, 'voltar' => 'https://exemplo.com/extrato/conferir/'.$token])->assertRedirect('/pagar');
+    }
+
+    /** saída que não é conta (transferência entre contas próprias): ignorada some das próximas conferências e pode ser reativada */
+    public function test_saida_ignorada_some_das_proximas_conferencias_e_pode_ser_reativada(): void
+    {
+        $csv = "Data,Valor,Identificador,Descrição\n13/11/2026,-500.00,S9,Transferência enviada pelo Pix - LOCAL ESTACIONAMENTO - Inter\n";
+        $adm = $this->actingAs($this->a->admin);
+        $enviar = fn () => $adm->post('/extrato', ['arquivo' => \Illuminate\Http\UploadedFile::fake()->createWithContent('NU_1.csv', $csv)])->headers->get('Location');
+        $url = $enviar();
+        $token = basename($url);
+
+        $adm->post('/extrato/saidas/ignorar', ['token' => $token, 'id' => 'S9'])->assertRedirect();
+        $adm->get($url)->assertInertia(fn ($p) => $p->where('lista_saidas.0.ignorada.por', $this->a->admin->nome));
+        // outra leitura do mesmo extrato: continua ignorada
+        $adm->get($enviar())->assertInertia(fn ($p) => $p->where('lista_saidas.0.ignorada.por', $this->a->admin->nome));
+        // de outra empresa não aparece
+        $b = $this->criarEmpresa('b');
+        $this->assertSame(0, \App\Models\ExtratoSaidaIgnorada::withoutGlobalScopes()->where('empresa_id', $b->empresa->id)->count());
+
+        // reativar: volta a aparecer como sem registro
+        $adm->post('/extrato/saidas/ignorar', ['token' => $token, 'id' => 'S9', 'reativar' => true])->assertRedirect();
+        $adm->get($url)->assertInertia(fn ($p) => $p->where('lista_saidas.0.ignorada', null)->where('lista_saidas.0.registro', null));
+
+        // saída que não está no extrato guardado: recusa
+        $adm->post('/extrato/saidas/ignorar', ['token' => $token, 'id' => 'NAO-EXISTE'])->assertSessionHas('erro');
+        $this->assertSame(0, \App\Models\ExtratoSaidaIgnorada::count());
+    }
 }

@@ -56,6 +56,7 @@ export default function ClientesIndex({ clientes, filtros }) {
                                     <td className="text-muted">{c.id}</td>
                                     <td>
                                         <span className="fw-semibold">{c.nome}</span>
+                                        {c.nome_fantasia && <span className="d-block small text-muted">{c.nome_fantasia}</span>}
                                         {c.mensalista && <span className="selo selo-marca ms-2">Mensalista</span>}
                                         {!c.ativo && <span className="selo ms-2">Inativo</span>}
                                     </td>

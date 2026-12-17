@@ -168,7 +168,7 @@ class Baixa
                 $extra = Formato::moeda($dif).' a mais sem lançamento';
             } elseif ($dif < 0 && $falta === 'debito') {
                 $db = Ordens::lancar(['tipo' => 'debito', 'cliente_id' => $cliente->id, 'valor' => -$dif, 'descricao' => 'Débito (pagou a menos)',
-                    'data' => $recebido->toDateString(), 'vencimento' => $recebido->toDateString(), 'pagamento_origem_id' => $pagamento->id, 'origem' => $pagamento->origem]);
+                    'data' => $recebido->toDateString(), 'vencimento' => Cobrancas::proximoVencimento($cliente, $recebido), 'pagamento_origem_id' => $pagamento->id, 'origem' => $pagamento->origem]);
                 Ajuste::create(['tipo' => 'debito', 'cliente_id' => $cliente->id, 'pagamento_id' => $pagamento->id, 'ordem_id' => $db->id,
                     'valor' => -$dif, 'motivo' => $motivo ?: 'Pagou a menos', 'criado_por' => Auth::id()]);
                 $extra = 'débito de '.Formato::moeda(-$dif);

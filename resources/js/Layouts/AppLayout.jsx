@@ -93,16 +93,6 @@ export default function AppLayout({ children }) {
                             <Icone nome="recolher" />
                             <span>Recolher menu</span>
                         </button>
-                        <div className="app-user">
-                            <div className="app-avatar" aria-hidden="true">{iniciais(auth.usuario.nome)}</div>
-                            <div className="app-user-nome">
-                                <strong>{auth.usuario.nome}</strong>
-                                <small>{auth.usuario.nivel}</small>
-                            </div>
-                            <Link href="/sair" method="post" as="button" className="app-icone-btn" aria-label="Sair do sistema" title="Sair" onClick={avisarSaida}>
-                                <Icone nome="sair" />
-                            </Link>
-                        </div>
                     </div>
                 </div>
             </aside>
@@ -138,6 +128,16 @@ export default function AppLayout({ children }) {
                         <Icone nome="lua" tamanho={20} />
                         <Icone nome="sol" tamanho={20} />
                     </button>
+                    <div className="app-user" title={`${auth.usuario.nome} · ${auth.usuario.nivel}`}>
+                        <div className="app-avatar" aria-hidden="true">{iniciais(auth.usuario.nome)}</div>
+                        <div className="app-user-nome">
+                            <strong>{auth.usuario.nome}</strong>
+                            <small>{auth.usuario.nivel}</small>
+                        </div>
+                        <Link href="/sair" method="post" as="button" className="app-icone-btn" aria-label="Sair do sistema" title="Sair" onClick={avisarSaida}>
+                            <Icone nome="sair" tamanho={20} />
+                        </Link>
+                    </div>
                 </header>
 
                 <main className="app-content">

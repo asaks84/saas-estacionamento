@@ -63,6 +63,8 @@ class PdvController extends Controller
 
         return response()->json([
             'aparelho' => ['id' => $a->id, 'nome' => $a->nome, 'unidade' => $a->unidade?->nome],
+            // modo valet (a gestão prende o aparelho numa modalidade): o PDV só faz aquela entrada, com caixa próprio
+            'modo' => ($m = Modulos::modoPdv($a->modalidade_id)) ? ['id' => (int) $m['id'], 'nome' => $m['nome'], 'ativa' => (bool) $m['ativa']] : null,
             // dados do cabeçalho do ticket
             'empresa' => ['nome' => $e->nome, 'documento' => $e->documento, 'telefone' => $u?->telefone ?: $e->telefone, 'endereco' => $u?->endereco],
             'pin_memoria_min' => (int) ($e->config('pdv_pin_memoria_min') ?? 0),

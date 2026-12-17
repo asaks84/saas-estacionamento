@@ -3,12 +3,15 @@
 namespace App\Modulos\Estacionamento\Servicos;
 
 use App\Models\Cliente;
-use App\Modulos\Estacionamento\Models\Convenio;
-use App\Modulos\Estacionamento\Models\OrdemEtapa;
 use App\Models\OrdemServico;
 use App\Models\Servico;
 use App\Models\TipoVeiculo;
 use App\Models\Veiculo;
+use App\Modulos\Estacionamento\Models\Convenio;
+use App\Modulos\Estacionamento\Models\OrdemEtapa;
+use App\Servicos\Baixa;
+use App\Servicos\Cobrancas;
+use App\Servicos\Ordens;
 use App\Support\Atividades;
 use App\Support\Formato;
 use App\Support\Placa;
@@ -16,8 +19,6 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
-use App\Servicos\Baixa;
-use App\Servicos\Ordens;
 
 /**
  * Venda de lavagens e serviços no balcão: placa (veículo cadastrado ou avulso), serviço principal
@@ -85,14 +86,20 @@ class Vendas
 
         $unidade = Ordens::unidadePadrao();
         $dia = now();
+        // fica na conta de alguém (escolhido, ou o dono do veículo quando não paga na hora): vence no próximo vencimento dele
+        $dono = $contaDe ?? ($destino === 'entrega' ? $veiculo?->cliente : null);
         $celular = preg_replace('/\D/', '', (string) ($d['celular'] ?? '')) ?: null;
 
-        return DB::transaction(function () use ($placa, $veiculo, $tipoId, $principal, $adicionais, $convenio, $destino, $contaDe, $unidade, $dia, $celular, $d) {
+        return DB::transaction(function () use ($placa, $veiculo, $tipoId, $principal, $adicionais, $convenio, $destino, $contaDe, $dono, $unidade, $dia, $celular, $d) {
             $ordens = [];
             $pagaConvenio = [];
             $principalId = null;
             foreach ([$principal, ...$adicionais] as $s) {
-                $preco = Ordens::precoServico($s, $tipoId, $unidade, $dia, $s->id === $principal->id && isset($d['valor']) && $d['valor'] !== '' ? (float) $d['valor'] : null);
+                // "até": o operador digita o valor (principal em 'valor'; adicionais em 'valores_adicionais' [id => valor])
+                $informado = $s->id === $principal->id
+                    ? (isset($d['valor']) && $d['valor'] !== '' ? (float) $d['valor'] : null)
+                    : Ordens::valorInformado((array) ($d['valores_adicionais'] ?? []), $s->id);
+                $preco = Ordens::precoServico($s, $tipoId, $unidade, $dia, $informado, $s->id === $principal->id ? 'valor' : 'valores_adicionais.'.$s->id);
                 $div = Convenios::dividir($convenio, 'servico', $preco, 0, null, $s->id);
                 $base = [
                     'tipo' => 'servico', 'servico_id' => $s->id, 'principal_id' => $principalId, 'unidade_id' => $unidade,
@@ -103,7 +110,7 @@ class Vendas
                 $desta = [];
                 if ($div['convenio'] > 0) {
                     // o convênio paga (tudo ou até o limite): essa parte vai para a conta do convênio, com a placa de quem usou
-                    $desta[] = $o = Ordens::lancar($base + ['cliente_id' => $convenio->cliente_id, 'convenio_id' => $convenio->id, 'valor' => $div['convenio'],
+                    $desta[] = $o = Ordens::lancar(['vencimento' => Convenios::vencimentoDaParte($convenio)] + $base + ['cliente_id' => $convenio->cliente_id, 'convenio_id' => $convenio->id, 'valor' => $div['convenio'],
                         'descricao' => mb_substr($s->nome.' · '.Placa::formatar($placa).' (convênio)', 0, 80)]);
                     $pagaConvenio[] = $o;
                     $principalId ??= $o->id;
@@ -111,7 +118,7 @@ class Vendas
                 }
                 if ($div['cliente'] > 0) {
                     // o que o convênio não cobre (ou o que passou do limite) fica com quem usou
-                    $desta[] = $o = Ordens::lancar($base + ['cliente_id' => $contaDe?->id ?? $veiculo?->cliente_id, 'convenio_id' => $convenio?->id, 'valor' => $div['cliente'],
+                    $desta[] = $o = Ordens::lancar(($dono ? ['vencimento' => Cobrancas::proximoVencimento($dono, $dia)] : []) + $base + ['cliente_id' => $contaDe?->id ?? $veiculo?->cliente_id, 'convenio_id' => $convenio?->id, 'valor' => $div['cliente'],
                         'descricao' => mb_substr($s->nome.($div['convenio'] > 0 ? ' (excedente do convênio)' : ''), 0, 80)]);
                     $principalId ??= $o->id;
                 }

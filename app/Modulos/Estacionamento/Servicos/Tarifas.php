@@ -13,10 +13,12 @@ use Carbon\CarbonInterface;
  */
 class Tarifas
 {
-    public static function vigente(int $tipoVeiculoId, ?int $unidadeId = null, ?CarbonInterface $data = null): ?Tarifa
+    /** tabela que vale para o tipo na data: da Estadia normal ($modalidadeId vazio) ou de uma modalidade */
+    public static function vigente(int $tipoVeiculoId, ?int $unidadeId = null, ?CarbonInterface $data = null, ?int $modalidadeId = null): ?Tarifa
     {
         $dia = ($data ?? now())->toDateString();
         $q = Tarifa::whereHas('tipos', fn ($q) => $q->where('tipos_veiculo.id', $tipoVeiculoId))
+            ->where(fn ($q) => $modalidadeId ? $q->where('modalidade_id', $modalidadeId) : $q->whereNull('modalidade_id'))
             ->where(fn ($q) => $q->whereNull('unidade_id')->when($unidadeId, fn ($q) => $q->orWhere('unidade_id', $unidadeId)));
         Precos::vigente($q, $dia);
 

@@ -6,7 +6,11 @@ import { modulosLigados } from '../modulos'
 // cartão da base: o caixa é de todos os ramos
 const CAIXA = { tela: 'caixa', icone: 'carteira', titulo: 'Caixa', legenda: 'Receber conta, retirada, fechar' }
 
-/** Início (8.8): atalhos e cartões de cada módulo de ramo ligado (no Estacionamento: Entrada, Saída, Estadia, Lavagem), Caixa, impressão e aparelho */
+/**
+ * Início (8.8): atalhos e cartões de cada módulo de ramo ligado (no Estacionamento: Entrada, Saída, Estadia, Lavagem), Caixa, impressão e aparelho.
+ * Modo do aparelho (eu.modo, ligado na gestão em Aparelhos; no Estacionamento, o valet): o módulo mostra só o que vale
+ * naquele modo (INICIO pode ser uma função do aparelho) e o caixa é o próprio do modo.
+ */
 export default function Inicio({ eu, irPara }) {
     const [resumo, setResumo] = useState(null)
     const carregar = useCallback(() => api('GET', '/inicio').then(setResumo).catch(() => { /* sem números: os botões funcionam igual */ }), [])
@@ -16,13 +20,16 @@ export default function Inicio({ eu, irPara }) {
         return () => clearInterval(t)
     }, [carregar])
 
-    const modulos = modulosLigados(eu)
-    const atalhos = modulos.flatMap((m) => m.INICIO?.atalhos || [])
-    const cartoes = modulos.flatMap((m) => m.INICIO?.cartoes || [])
+    const modo = eu.modo
+    const inicios = modulosLigados(eu).map((m) => (typeof m.INICIO === 'function' ? m.INICIO(eu) : m.INICIO) || {})
+    const atalhos = inicios.flatMap((i) => i.atalhos || [])
+    const cartoes = inicios.flatMap((i) => i.cartoes || [])
+    const caixa = modo ? { ...CAIXA, titulo: `Caixa do ${modo.nome}`, legenda: 'Separado do balcão: retirada, fechar' } : CAIXA
     return (
         <div className="pdv-inicio">
             <TopoInicio eu={eu} caixa={resumo ? resumo.caixa : undefined} />
             <div className="pdv-inicio-corpo">
+                {modo && <div className="alert aviso-neutro py-2 small mb-3"><strong>Modo {modo.nome}</strong> · este aparelho só faz o {modo.nome}. Para mudar, a gestão troca em Configurações › Aparelhos.</div>}
                 {atalhos.length > 0 && (
                     <div className="pdv-atalhos">
                         {atalhos.map((a) => (
@@ -35,7 +42,7 @@ export default function Inicio({ eu, irPara }) {
                 )}
 
                 <div className="pdv-cartoes">
-                    {[...cartoes, CAIXA].map((c) => {
+                    {[...cartoes, caixa].map((c) => {
                         const n = c.numero?.(resumo)
                         return (
                             <button key={c.tela} type="button" className="pdv-cartao" onClick={() => irPara(c.tela)}>

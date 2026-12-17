@@ -9,11 +9,11 @@ import CampoValor from '../../Components/CampoValor'
 import Icone from '../../Components/Icone'
 import { moeda } from '../../lib/formato'
 import { competencia } from '../../Components/Dinheiro'
-import { hoje } from './Comum'
+import { CampoFuncionario, contaDePessoal, hoje } from './Comum'
 
-const VAZIO = { descricao: '', fornecedor_id: '', conta_id: '', valor: '', dia_vencimento: 10, inicio: hoje().slice(0, 7), fim: '', ativa: true }
+const VAZIO = { descricao: '', fornecedor_id: '', funcionario_id: '', conta_id: '', valor: '', dia_vencimento: 10, inicio: hoje().slice(0, 7), fim: '', ativa: true }
 
-export default function Recorrentes({ recorrentes, contas, fornecedores }) {
+export default function Recorrentes({ recorrentes, contas, fornecedores, funcionarios }) {
     const [editando, setEditando] = useState(null)
     const form = useForm(VAZIO)
     const abrir = (r) => { form.clearErrors(); form.setData(r ? { ...VAZIO, ...Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v ?? ''])) } : VAZIO); setEditando(r || {}) }
@@ -30,7 +30,7 @@ export default function Recorrentes({ recorrentes, contas, fornecedores }) {
     return (
         <div className="pagina">
             <AbasPagar />
-            <TituloPagina titulo="Contas fixas" descricao="Aluguel, energia, contador... Cada uma vira uma conta a pagar todo mês (até o mês seguinte ao atual), com o valor previsto. O valor de cada mês pode ser ajustado na conta.">
+            <TituloPagina titulo="Contas fixas" descricao="Aluguel, energia, contador, vale-transporte... Cada uma vira uma conta a pagar todo mês (até o mês seguinte ao atual), com o valor previsto. O valor de cada mês pode ser ajustado na conta.">
                 <button type="button" className="btn btn-primary d-inline-flex align-items-center gap-2" onClick={() => abrir(null)}><Icone nome="mais" /> Nova conta fixa</button>
             </TituloPagina>
             <div className="card">
@@ -41,7 +41,7 @@ export default function Recorrentes({ recorrentes, contas, fornecedores }) {
                             {recorrentes.length === 0 && <tr><td colSpan="5" className="text-center text-muted py-4">Nenhuma conta fixa ainda.</td></tr>}
                             {recorrentes.map((r) => (
                                 <tr key={r.id} className={r.ativa ? '' : 'inativo'}>
-                                    <td><div className="fw-semibold">{r.descricao}</div><div className="small text-muted">{[r.fornecedor, r.conta].filter(Boolean).join(' · ')}</div>{!r.ativa && <span className="selo">Desativada</span>}</td>
+                                    <td><div className="fw-semibold">{r.descricao}</div><div className="small text-muted">{[r.funcionario, r.fornecedor, r.conta].filter(Boolean).join(' · ')}</div>{!r.ativa && <span className="selo">Desativada</span>}</td>
                                     <td className="text-end">{moeda(r.valor)}</td>
                                     <td className="text-nowrap">todo dia {r.dia_vencimento}</td>
                                     <td className="d-none d-md-table-cell small">desde {competencia(r.inicio)}{r.fim ? ` até ${competencia(r.fim)}` : ''}</td>
@@ -63,6 +63,7 @@ export default function Recorrentes({ recorrentes, contas, fornecedores }) {
                     <option value="">Escolha</option>
                     {contas.map((c) => <option key={c.id} value={c.id}>{c.rotulo}</option>)}
                 </Campo>
+                {contaDePessoal(contas, data.conta_id) && <CampoFuncionario form={form} funcionarios={funcionarios} />}
                 <div className="row g-2">
                     <div className="col-sm-6"><CampoValor rotulo="Valor previsto" value={data.valor} onChange={(v) => setData('valor', v)} erro={errors.valor} /></div>
                     <div className="col-sm-6">

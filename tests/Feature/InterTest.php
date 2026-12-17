@@ -225,6 +225,40 @@ class InterTest extends TestCase
         }
     }
 
+    /** auditoria de 08/12/2026, achado 3: baixa que falha mostra o motivo e é tentada de novo */
+    public function test_baixa_que_falha_mostra_o_motivo_e_tenta_de_novo(): void
+    {
+        $estado = ['situacao' => 'A_RECEBER'];
+        $this->fakeInter($estado);
+        $cob = $this->cobranca();
+        $b = Boletos::emitir($cob);
+
+        // sem forma de pagamento de boleto ou Pix: a baixa não tem como ser feita
+        $formas = FormaPagamento::whereIn('tipo', ['pix', 'boleto'])->get();
+        FormaPagamento::whereIn('id', $formas->pluck('id'))->update(['tipo' => 'dinheiro']);
+        $estado = ['situacao' => 'RECEBIDO', 'recebido' => '200.00', 'origem' => 'BOLETO'];
+        $this->fakeInter($estado);
+        $r = Boletos::rotina(null, true);
+        $this->assertNotEmpty($r[3]);
+        $b->refresh();
+        $this->assertSame('recebido', $b->situacao);
+        $this->assertNull($b->pagamento_id);
+        $this->assertStringStartsWith(Boletos::ERRO_BAIXA, $b->erro);
+        $this->assertSame('aberta', $cob->refresh()->situacao);
+
+        // a forma volta: a próxima consulta faz a baixa sozinha, uma vez só
+        foreach ($formas as $f) {
+            FormaPagamento::whereKey($f->id)->update(['tipo' => $f->tipo]);
+        }
+        Boletos::rotina();
+        Boletos::rotina();
+        $b->refresh();
+        $this->assertNotNull($b->pagamento_id);
+        $this->assertNull($b->erro);
+        $this->assertSame(1, Pagamento::where('origem', 'inter')->count());
+        $this->assertSame('paga', $cob->refresh()->situacao);
+    }
+
     public function test_desconto_negociado_na_cobranca_unitaria(): void
     {
         $this->a->empresa->update(['configuracoes' => ['boleto_desconto_tipo' => 'valor', 'boleto_desconto_valor' => 10]]);
@@ -379,8 +413,10 @@ class InterTest extends TestCase
         $this->fakeInter($estado);
         Ordens::lancar(['tipo' => 'mensalidade', 'cliente_id' => $this->x->cliente->id, 'valor' => 150, 'descricao' => 'Mensalidade',
             'data' => '2026-11-01', 'vencimento' => '2026-11-20', 'competencia' => '2026-11']);
+        $this->x->cliente->update(['boleto_com_cobranca' => true]);
         $this->actingAs($this->a->operador)->post('/cobrancas/gerar', ['mes' => '2026-11', 'clientes' => [$this->x->cliente->id], 'boleto' => true])
-            ->assertSessionHas('sucesso', '1 cobrança(s) emitida(s). 1 boleto(s) gerado(s).');
+            ->assertSessionHas('sucesso', '1 cobrança(s) emitida(s). 1 boleto(s) na fila: saem nos próximos minutos.');
+        Boletos::processarFila();
         $cob = Cobranca::first();
         $this->assertSame(150.0, (float) $estado['emitido']['valorNominal']);
         $this->actingAs($this->a->operador)->get('/cobrancas/'.$cob->id)->assertOk()
@@ -402,6 +438,46 @@ class InterTest extends TestCase
         $this->actingAs($this->a->admin)->post('/cobrancas/'.$cob->id.'/cancelar', ['motivo' => 'errada'])->assertSessionHasNoErrors();
         $this->assertSame('cancelado', $novo->refresh()->situacao);
         $this->assertSame('Cobrança cancelada', $estado['cancelado']);
+    }
+
+    public function test_lote_so_gera_boleto_de_quem_tem_a_opcao_ativada(): void
+    {
+        $estado = ['situacao' => 'A_RECEBER'];
+        $this->fakeInter($estado);
+        $cliente = $this->x->cliente;
+        $outro = $this->criarCliente($this->a, 'JOAO SEM BOLETO', 'DEF4G56')->cliente;
+        $outro->update($cliente->only(['cep', 'logradouro', 'cidade', 'uf']) + ['documento' => '111.444.777-35']);
+        foreach ([$cliente, $outro] as $c) {
+            Ordens::lancar(['tipo' => 'mensalidade', 'cliente_id' => $c->id, 'valor' => 150, 'descricao' => 'Mensalidade',
+                'data' => '2026-11-01', 'vencimento' => '2026-11-20', 'competencia' => '2026-11']);
+        }
+        $this->assertFalse($cliente->refresh()->boleto_com_cobranca); // padrão: desativado
+
+        // ativa na ficha (só quem altera configurações); as regras continuam as da empresa
+        $regras = ['boleto_multa_tipo' => 'nenhuma', 'boleto_juros_tipo' => 'nenhum', 'boleto_desconto_tipo' => 'nenhum', 'boleto_baixa_dias' => 30];
+        $url = '/clientes/'.$cliente->id.'/regras-boleto';
+        $this->actingAs($this->a->operador)->put($url, $regras + ['boleto_com_cobranca' => true])->assertForbidden();
+        $this->actingAs($this->a->admin)->put($url, $regras + ['boleto_com_cobranca' => true])->assertSessionHasNoErrors();
+        $this->assertTrue($cliente->refresh()->boleto_com_cobranca);
+        $this->assertNull($cliente->regras_boleto);
+        // pedido sem o campo não muda a opção
+        $this->actingAs($this->a->admin)->put($url, $regras)->assertSessionHasNoErrors();
+        $this->assertTrue($cliente->refresh()->boleto_com_cobranca);
+        $this->actingAs($this->a->admin)->get('/clientes/'.$cliente->id)->assertInertia(fn ($p) => $p->where('cliente.boleto_com_cobranca', true));
+        $this->actingAs($this->a->admin)->get('/cobrancas/gerar?mes=2026-11')->assertInertia(fn ($p) => $p
+            ->where('linhas', fn ($l) => collect($l)->pluck('com_boleto', 'cliente_id')->all() == [$cliente->id => true, $outro->id => false]));
+
+        $this->actingAs($this->a->operador)->post('/cobrancas/gerar', ['mes' => '2026-11', 'clientes' => [$cliente->id, $outro->id], 'boleto' => true])
+            ->assertSessionHas('sucesso', '2 cobrança(s) emitida(s). 1 boleto(s) na fila: saem nos próximos minutos.');
+        Boletos::processarFila();
+        $this->assertSame([$cliente->id], Boleto::pluck('cliente_id')->all());
+
+        // desativado: em lote, só a cobrança
+        $this->actingAs($this->a->admin)->put($url, $regras + ['boleto_com_cobranca' => false])->assertSessionHasNoErrors();
+        Ordens::lancar(['tipo' => 'avulso', 'cliente_id' => $cliente->id, 'valor' => 50, 'descricao' => 'Lavagem', 'data' => '2026-11-10', 'vencimento' => '2026-11-10']);
+        $this->actingAs($this->a->operador)->post('/cobrancas/gerar', ['mes' => '2026-12', 'clientes' => [$cliente->id], 'boleto' => true])
+            ->assertSessionHas('sucesso', '1 cobrança(s) emitida(s).');
+        $this->assertSame(1, Boleto::count());
     }
 
     public function test_regras_particulares_do_cliente_substituem_as_da_empresa(): void

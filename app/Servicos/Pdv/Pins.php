@@ -244,7 +244,7 @@ class Pins
 
                 return true;
             }
-            $u->forceFill(['pin_hash' => $hash, 'pin_definido_em' => now(), 'pin_offline_hash' => $offline])->save();
+            $u->forceFill(['pin_hash' => $hash, 'pin_definido_em' => now(), 'pin_offline_hash' => $offline, 'operador_caixa' => true])->save(); // quem tem PIN é operador do PDV
             Atividades::registrar('pdv_pin_definido', 'PIN do PDV cadastrado', $u);
 
             return false;
@@ -284,6 +284,15 @@ class Pins
         }
 
         return $u;
+    }
+
+    /** deixou de ser operador do PDV: sem PIN e sem código de cadastro pendente */
+    public static function tirarOperador(Usuario $u): void
+    {
+        if ($u->pin_hash) {
+            self::apagar($u);
+        }
+        $u->forceFill(['pin_codigo_hash' => null, 'pin_codigo_ate' => null])->save();
     }
 
     /** a gestão apaga o PIN de alguém (a pessoa cadastra outro no PDV) */

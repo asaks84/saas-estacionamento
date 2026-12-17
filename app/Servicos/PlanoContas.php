@@ -19,6 +19,7 @@ class PlanoContas
             ['Mensalidades', 'receita_mensalidade', []],
             ['Estadias', 'receita_estadia', []],
             ['Lavagens e serviços', 'receita_servico', []],
+            ['Contratos de serviço', 'receita_contrato', []],
             ['Outras receitas', 'receita_outras', []],
         ]],
         'despesa' => ['Despesas', 'raiz_despesa', [
@@ -42,7 +43,7 @@ class PlanoContas
     ];
 
     /** contas do sistema que entraram depois do modelo inicial: criadas no fim das despesas */
-    private const NOVAS = [['Investimentos e equipamentos', 'despesa_investimentos'], ['Cartão de crédito (a classificar)', 'despesa_cartao']];
+    private const NOVAS = [['Investimentos e equipamentos', 'despesa_investimentos'], ['Cartão de crédito (a classificar)', 'despesa_cartao'], ['Contratos de serviço', 'receita_contrato']];
 
     public static function garantirPadrao(): void
     {
@@ -66,16 +67,23 @@ class PlanoContas
             return;
         }
         $faltam = array_filter(self::NOVAS, fn ($n) => ! PlanoConta::where('chave', $n[1])->exists());
-        $raiz = $faltam ? PlanoConta::where('chave', 'raiz_despesa')->first() : null;
-        if ($raiz) {
-            DB::transaction(function () use ($faltam, $raiz) {
-                $ordem = (int) PlanoConta::where('pai_id', $raiz->id)->max('ordem');
-                foreach ($faltam as [$nome, $chave]) {
-                    PlanoConta::create(['tipo' => 'despesa', 'pai_id' => $raiz->id, 'nome' => $nome, 'chave' => $chave, 'ordem' => ++$ordem, 'codigo' => '']);
+        DB::transaction(function () use ($faltam) {
+            $criou = false;
+            foreach ($faltam as [$nome, $chave]) {
+                // receita nova entra no fim das receitas; despesa nova, no fim das despesas
+                $tipo = str_starts_with($chave, 'receita_') ? 'receita' : 'despesa';
+                $raiz = PlanoConta::where('chave', 'raiz_'.$tipo)->first();
+                if (! $raiz) {
+                    continue;
                 }
+                $ordem = (int) PlanoConta::where('pai_id', $raiz->id)->max('ordem');
+                PlanoConta::create(['tipo' => $tipo, 'pai_id' => $raiz->id, 'nome' => $nome, 'chave' => $chave, 'ordem' => $ordem + 1, 'codigo' => '']);
+                $criou = true;
+            }
+            if ($criou) {
                 self::renumerar();
-            });
-        }
+            }
+        });
     }
 
     private static function criar(string $tipo, ?int $pai, string $nome, ?string $chave, array $filhas, int $ordem): void
@@ -127,6 +135,23 @@ class PlanoContas
     public static function lancaveis(): Collection
     {
         return self::arvore('despesa')->filter(fn ($c) => $c['ativa'] && ! $c['tem_filhas'] && $c['nivel'] > 0)->values();
+    }
+
+    /** ids das contas dentro do grupo Pessoal (salários, diárias, benefícios...): só nelas a conta a pagar leva funcionário */
+    public static function dePessoal(): array
+    {
+        $raiz = self::porChave('despesa_pessoal');
+        if (! $raiz) {
+            return [];
+        }
+        $ids = [(int) $raiz->id];
+        foreach (self::arvore('despesa') as $c) {   // a árvore vem com o pai antes das filhas
+            if (in_array((int) $c['pai_id'], $ids, true)) {
+                $ids[] = (int) $c['id'];
+            }
+        }
+
+        return $ids;
     }
 
     public static function lancavel(int $id): ?PlanoConta

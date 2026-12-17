@@ -15,7 +15,7 @@ Todos os dados atuais passam para o banco novo por um script de migração que r
 | SERVICOS, SERVICOS_ADICIONAIS, SERVICOS_PRECO | servicos, servico_adicionais, servico_precos | Preço da empresa, com exceção por unidade; uma unidade nova pode copiar os preços de outra |
 | VEICULOS_TIPO | tipos_veiculo | Igual, por empresa |
 | TARIFAS, TARIFA_FAIXAS, TARIFA_PACOTES, TARIFA_VEICULOS | tarifas, tarifa_faixas, tarifa_pacotes, tarifa_tipos | Tabela da empresa, com exceção por unidade; uma unidade nova pode copiar as tabelas de outra |
-| CONVENIOS | convenios | Igual, por empresa |
+| CONVENIOS | convenios + convenio_regras | Vira regra por serviço: "paga tudo" = integral; "até um tempo" = limite de tempo na estadia; "desconto" fica para reconfigurar |
 | EXTRATO_LANCAMENTOS | extrato_lancamentos | Liga ao pagamento que gerou |
 | PAGADORES_VINCULADOS | pagadores_vinculados | Igual |
 | CADASTROS_PENDENTES | cadastros_pendentes | Ganha unidade de destino |
@@ -27,7 +27,7 @@ Todos os dados atuais passam para o banco novo por um script de migração que r
 
 ## Como rodar
 
-- `php artisan legado:importar` lê o banco do sistema atual (conexão `legado` no `.env`, só leitura) e grava no ERP. Cada registro guarda o id antigo (`legado_id`): rodar de novo atualiza, não duplica. Até a virada, o sistema atual sobrescreve o que veio dele; o que foi criado só no ERP fica intocado.
+- `php artisan legado:importar` lê o banco do sistema atual (conexão `legado` no `.env`, só leitura) e grava no ERP. Cada registro guarda o id antigo (`legado_id`): rodar de novo atualiza, não duplica. Até a virada (24/11/2026), o sistema atual sobrescrevia o que veio dele; agora, num ERP com dados, só roda com `--sobrescrever`.
 - `php artisan legado:comparar` mostra os números lado a lado e grava o relatório em Markdown em `storage/app/private/relatorios/`. Sai com erro se houver diferença.
 
 | Etapa | O que a importação traz |

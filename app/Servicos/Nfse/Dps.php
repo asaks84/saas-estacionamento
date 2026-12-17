@@ -33,17 +33,23 @@ class Dps
 
     public const VERSAO = '1.01';
 
-    /**
-     * Leiaute da NT SE/CGNFS-e 009 (finNFSe no infDPS; xDescServ no fim do cServ): na produção restrita desde 20/10/2026;
-     * na produção a partir deste dia (antes disso a produção recusa o leiaute novo). Se a Receita adiar, mudar aqui.
-     */
-    public const NT009_PRODUCAO = '2026-12-01';
+    /** folga na hora da emissão: o Sistema Nacional recusa hora à frente do relógio dele (E0008) */
+    public const FOLGA_MINUTOS = 2;
 
-    /** a DPS sai no leiaute da NT 009? (testes: sempre; produção: a partir da data da virada) */
-    public static function leiauteNt009(string $ambiente, Carbon $agora): bool
+    /** hora da emissão. Dela saem dhEmi, competência, alíquotas e leiaute, para não se contradizerem na virada do dia */
+    public static function horaEmissao(): Carbon
     {
-        return $ambiente !== 'producao'
-            || $agora->copy()->setTimezone('America/Sao_Paulo')->format('Y-m-d') >= self::NT009_PRODUCAO;
+        return Carbon::parse(now())->subMinutes(self::FOLGA_MINUTOS);
+    }
+
+    /**
+     * a DPS sai no leiaute da NT SE/CGNFS-e 009 (finNFSe no infDPS; xDescServ no fim do cServ)? Só na produção restrita.
+     * Na produção a NT 009 é a versão 1.02, em endereços novos; os endereços 1.01 (os nossos) seguem no leiaute antigo
+     * e recusam o finNFSe (E1235, 16/12/2026). shortcut: produção fica na 1.01; migrar para a 1.02 antes de a Receita desligar a 1.01.
+     */
+    public static function leiauteNt009(string $ambiente): bool
+    {
+        return $ambiente !== 'producao';
     }
 
     /** municípios da Baixada para o endereço do tomador (o cadastro guarda o nome da cidade, não o código IBGE) */
@@ -78,6 +84,7 @@ class Dps
                 $veiculo = trim((string) ($o->veiculo?->modelo ?: $o->veiculo?->marca ?: $o->veiculo_descricao ?: $o->veiculo?->tipo?->nome ?: $o->tipoVeiculo?->nome)) ?: null;
                 $servico = match (true) {
                     $o->tipo === 'mensalidade' => (trim((string) $o->descricao) ?: 'Mensalidade').($o->competencia ? ' '.Carbon::parse($o->competencia.'-01')->format('m/Y') : ''),
+                    $o->tipo === 'contrato' => trim((string) $o->descricao) ?: 'Contrato de serviço',
                     ! $especificar => null,
                     $o->tipo === 'estadia' => 'Estadia',
                     default => trim((string) $o->descricao) ?: OrdemServico::TIPOS[$o->tipo] ?? null,
@@ -96,7 +103,7 @@ class Dps
     /** competência (AAAA-MM) da nota: o mês da emissão (a data de competência é o dia em que a nota é emitida) */
     public static function competencia(?Carbon $agora = null): string
     {
-        return ($agora ?? now())->copy()->setTimezone('America/Sao_Paulo')->format('Y-m');
+        return ($agora ?? self::horaEmissao())->copy()->setTimezone('America/Sao_Paulo')->format('Y-m');
     }
 
     /**
@@ -104,7 +111,8 @@ class Dps
      *
      * @param  array{iss: string, tributos: string}  $aliq  alíquotas da competência
      * @param  array  $op  retido (ISS retido pelo tomador), identificar (dados do cliente na nota; false = sem tomador),
-     *                     fed (retenção federal: tipo, irrf, cp), avulso (documento e nome digitados: consumidor sem cadastro)
+     *                     fed (retenção federal: tipo, irrf, cp), avulso (documento e nome digitados: consumidor sem cadastro,
+     *                     ou cliente com dados de nota diferentes do cadastro; sem endereço, por isso sem ISS retido)
      * @return array{xml: string, id: string, tomador_documento: ?string, tomador_nome: ?string, descricao: string, valor_iss: ?float, valor_ret_federal: float, valor: float}
      */
     public static function montar(?Cliente $cliente, Collection $ordens, Empresa $e, array $cfg, string $ambiente, int $numero, array $aliq, array $op = [], ?Carbon $agora = null): array
@@ -112,7 +120,7 @@ class Dps
         $retido = (bool) ($op['retido'] ?? false);
         $identificar = (bool) ($op['identificar'] ?? true);
         $fed = (array) ($op['fed'] ?? []);
-        $agora ??= now();
+        $agora ??= self::horaEmissao();
         $cnpj = preg_replace('/\D/', '', (string) $e->documento);
         $mun = (string) $cfg['municipio_ibge'];
         $serie = (string) (int) $cfg['serie'];
@@ -136,7 +144,7 @@ class Dps
         self::filho($d, $inf, 'nDPS', (string) $numero);
         self::filho($d, $inf, 'dCompet', $agora->copy()->setTimezone('America/Sao_Paulo')->format('Y-m-d'));   // competência = dia da emissão
         self::filho($d, $inf, 'tpEmit', '1');
-        $nt009 = self::leiauteNt009($ambiente, $agora);
+        $nt009 = self::leiauteNt009($ambiente);
         if ($nt009) {
             self::filho($d, $inf, 'finNFSe', '0');   // 0 = NFS-e regular
         }
@@ -155,7 +163,7 @@ class Dps
 
         // tomador: só com CPF/CNPJ válido (consumidor sem documento: nota sem tomador)
         [$tomDoc, $tomNome, $tomMun] = ! $identificar ? [null, null, null]
-            : ($cliente ? self::tomador($d, $inf, $cliente) : self::tomadorAvulso($d, $inf, $op['avulso'] ?? []));
+            : ($cliente && ! Documento::limpar($op['avulso']['documento'] ?? null) ? self::tomador($d, $inf, $cliente) : self::tomadorAvulso($d, $inf, $op['avulso'] ?? []));
         if ($retido && ! $tomDoc) {
             throw ValidationException::withMessages(['nfse' => 'ISS retido precisa dos dados do cliente na nota (CPF/CNPJ válido no cadastro).']);
         }
@@ -310,7 +318,7 @@ class Dps
         }
     }
 
-    /** tomador digitado na emissão avulsa (consumidor sem cadastro): CPF/CNPJ e nome, sem endereço */
+    /** tomador digitado (consumidor sem cadastro ou dados de nota diferentes do cadastro): CPF/CNPJ e nome, sem endereço */
     private static function tomadorAvulso(DOMDocument $d, DOMElement $inf, array $a): array
     {
         $doc = Documento::limpar($a['documento'] ?? null);

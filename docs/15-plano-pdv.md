@@ -4,7 +4,7 @@
 >
 > **Organização por módulo (25/11/2026):** o PDV é um app só, com a base no núcleo (`resources/js/pdv`, `App\Servicos\Pdv\SemInternet`) e as telas de estadia e lavagem no módulo Estacionamento (`resources/js/Modulos/Estacionamento/pdv`, `App\Modulos\Estacionamento\Servicos\Pdv\EstadiasSemInternet`). Ver [saas/04, item 3.1](saas/04-multiplos-produtos.md#31-pdv-um-app-só-cada-módulo-com-as-suas-telas).
 
-Documento de trabalho da etapa 8 (API e PDV), aberto em 17/11/2026. O desenho geral (API, PIN, caixa, modo de emergência, ticket, app separado) está em [07-pdv.md](07-pdv.md) e continua valendo. Aqui ficam o ponto de partida, o escopo da primeira versão, a ordem de construção e as decisões que ainda faltam. **Nada é construído antes de as perguntas da seção 8 estarem respondidas.**
+Documento de trabalho da etapa 8 (API e PDV), aberto em 17/11/2026. O desenho geral (API, PIN, caixa, modo de emergência, ticket, app separado) está em [07-pdv.md](07-pdv.md) e continua valendo. Aqui ficam o ponto de partida, o escopo da primeira versão, a ordem de construção e as decisões que ainda faltam. **Situação (30/11/2026):** perguntas respondidas e partes 8.1 a 8.5, 8.7 e 8.8 construídas; falta a página do ticket (8.6). As seções 1 a 8b são o plano original; como ficou cada parte está nas seções 8c a 8j, que valem quando houver diferença.
 
 ## 1. Objetivo da primeira versão
 
@@ -26,7 +26,7 @@ O balcão do Local passa a registrar no celular a entrada e a saída dos avulsos
 | Página pública com código difícil de adivinhar (`/c/<código>` da cobrança) | Mesmo padrão para o ticket (`/t/<código>`) |
 | Numeração própria por empresa e tipo de documento (ticket incluído) | Número do ticket |
 
-**Não existe ainda:** API (rotas com token de aparelho), cadastro de aparelhos, PIN nas pessoas, caixa com turnos (abertura, sangria, suprimento, fechamento), Pix imediato, página do ticket, impressão, o app do PDV e o modo de emergência.
+**Não existia na abertura do plano (17/11/2026):** API (rotas com token de aparelho), cadastro de aparelhos, PIN nas pessoas, caixa com turnos (abertura, sangria, suprimento, fechamento), Pix imediato, página do ticket, impressão, o app do PDV e o modo de emergência.
 
 ## 3. Escopo
 
@@ -59,9 +59,9 @@ O balcão do Local passa a registrar no celular a entrada e a saída dos avulsos
 - **API:** rotas em `/api/pdv/...` (`routes/api.php`, sem sessão), autenticadas pelo token do aparelho: token próprio de 64 caracteres, guardado só como hash (sem pacote extra). O token identifica empresa, unidade e aparelho; o PIN identifica a pessoa em cada ação.
 - **Servidor é a autoridade do dinheiro:** com internet, quem calcula é sempre o servidor. O celular só calcula no modo de emergência.
 - **Hostinger:** sem WebSocket nem processo rodando o tempo todo. A tela do PDV atualiza consultando o servidor (pátio, Pix); nada depende de conexão aberta.
-- **Hora:** o servidor grava a hora dele. O aparelho manda a hora dele junto; se a diferença passar de 2 minutos, o PDV avisa (relógio errado muda o valor da estadia). No modo de emergência vale a hora do aparelho.
+- **Hora:** o servidor grava a hora dele. O aparelho manda a hora dele junto; se a diferença for de 5 minutos ou mais, o PDV avisa (relógio errado muda o valor da estadia). No modo de emergência vale a hora do aparelho.
 
-**Tabelas novas (rascunho)**
+**Tabelas novas (rascunho; como ficou: `caixa_turnos` virou `caixas`, `pdv_eventos` virou `pdv_acoes` e `tickets` são campos da estadia)**
 
 | Tabela | Para quê |
 |---|---|
@@ -137,7 +137,7 @@ Cada parte fica utilizável antes da próxima. Testes automáticos em todas, com
 10. **Sangria, suprimento, fechar caixa, cancelar estadia ou venda e dar desconto:** só com PIN de **gerente ou administrador**.
 11. **Atendentes:** cada um vira usuário com o nível **operador**, configurado por usuário na gestão (PIN para o PDV; entrar na gestão é opção do usuário).
 12. **Cartão:** **crédito e débito separados** (taxas diferentes no Resultado).
-13. **Pix:** a integração do Inter já tem a permissão **"Receber e enviar pagamentos por Pix"**. Apesar do nome, os itens dela são todos do lado de receber: cobranças imediatas (a do PDV) e com vencimento, consulta de Pix recebidos, webhooks e payloads, e devolução de Pix recebido (só para quem pagou). Nenhum envia Pix para outra conta. A chave Pix da conta PJ é escolhida em Configurações › Banco Inter (seção 8g). Atenção: no cadastro da integração, conferir se os itens de cobrança imediata estão marcados (o "Testar Pix" acusa se faltar).
+13. **Pix:** a integração do Inter já tem a permissão **"Receber e enviar pagamentos por Pix"**. Apesar do nome, os itens dela são todos do lado de receber: cobranças imediatas (a do PDV) e com vencimento, consulta de Pix recebidos, webhooks e payloads, e devolução de Pix recebido (só para quem pagou). Nenhum envia Pix para outra conta. A chave Pix da conta PJ é escolhida em Configurações › API do banco (seção 8g). Atenção: no cadastro da integração, conferir se os itens de cobrança imediata estão marcados (o "Testar Pix" acusa se faltar).
 
 **Consequência para o escopo:** o vigia recebe mensalidade no balcão. A primeira versão do PDV ganha **receber conta de cliente**: buscar o cliente pela placa ou nome, ver as ordens e cobranças em aberto e receber (mesma baixa da gestão, com o turno e o PIN).
 
@@ -145,9 +145,9 @@ Cada parte fica utilizável antes da próxima. Testes automáticos em todas, com
 
 **Entrada:** cliente chega → tela inicial com dois botões, **Estadia** ou **Lavagem** → Estadia → placa, modelo e tamanho do veículo → gera o ticket (pergunta se imprime) e registra a entrada.
 
-**Diária na entrada (17/11/2026):** a estadia é **por hora** por padrão, com uma opção para **marcar diária** (as diárias da tabela daquele tamanho, ex.: "Diária 12h · R$ 25"). Marcada, o preço fica fechado mesmo se o cliente sair antes. O pagamento fica à escolha: na entrada (com recibo) ou na saída. Se passar da duração da diária, vale a regra que já existe na tabela para quem passa do maior pacote (Configurações › Tabelas de estadia).
+**Diária na entrada (17/11/2026):** a estadia é **por hora** por padrão, com uma opção para **marcar diária** (as diárias da tabela daquele tamanho, ex.: "Diária 12h · R$ 25"). Marcada, o preço fica fechado mesmo se o cliente sair antes. O pagamento fica à escolha: na entrada (com recibo) ou na saída. Se passar da duração da diária, vale o cálculo da tabela, conforme a configuração "Acima do maior pacote" (exemplos em [05-regras-de-negocio.md](05-regras-de-negocio.md)).
 
-**Saída:** cliente volta → **lê o ticket** → o sistema calcula a estadia → **modalidade**: convênio (de um cliente cadastrado), lançamento na conta de um cliente (ex.: mensalista) ou cobrança direta → **forma de pagamento**: Pix, dinheiro, cartão de crédito, cartão de débito e as demais formas habilitadas → confirma o pagamento ou o lançamento → **recibo** (pergunta se imprime) → fim.
+**Saída:** cliente volta → **lê o ticket** → o sistema calcula a estadia → **destino** (jeito de pagar): convênio (de um cliente cadastrado), lançamento na conta de um cliente (ex.: mensalista) ou cobrança direta → **forma de pagamento**: Pix, dinheiro, cartão de crédito, cartão de débito e as demais formas habilitadas → confirma o pagamento ou o lançamento → **recibo** (pergunta se imprime) → fim.
 
 **Como o sistema atende cada passo**
 
@@ -163,7 +163,7 @@ Cada parte fica utilizável antes da próxima. Testes automáticos em todas, com
 
 **Entrada:** cliente pede lavagem → botão **Lavagem** → placa, modelo e tamanho → celular/WhatsApp (opcional) → registra o serviço e gera o ticket.
 
-**Saída:** cliente volta → lê o ticket da lavagem → gera a cobrança (mesma lógica da estadia) → modalidade: pagamento direto, convênio ou conta de um cliente (ex.: mensalista) → forma de pagamento, quando houver → finaliza e emite o recibo.
+**Saída:** cliente volta → lê o ticket da lavagem → gera a cobrança (mesma lógica da estadia) → destino (jeito de pagar): pagamento direto, convênio ou conta de um cliente (ex.: mensalista) → forma de pagamento, quando houver → finaliza e emite o recibo.
 
 **Como o sistema atende**
 
@@ -227,7 +227,7 @@ O PDV usa as mesmas regras da gestão, então estas entram primeiro (ver [05-reg
 
 ## 8g. Como ficou a parte 8.5, Pix com QR (18/11/2026)
 
-- **Ligar:** Configurações › Banco Inter › Pix com QR no PDV: chave Pix da conta (e-mail, CNPJ, celular com +55 ou aleatória) e "Testar Pix" (gera um Pix de R$ 0,01 e tira do ar na hora). A integração precisa das permissões de cobrança imediata (emitir/alterar e consultar). Chave vazia desliga: o PDV volta ao "Recebi no Pix".
+- **Ligar:** Configurações › API do banco › Pix com QR no PDV: chave Pix da conta (e-mail, CNPJ, celular com +55 ou aleatória) e "Testar Pix" (gera um Pix de R$ 0,01 e tira do ar na hora). A integração precisa das permissões de cobrança imediata (emitir/alterar e consultar). Chave vazia desliga: o PDV volta ao "Recebi no Pix".
 - **No balcão:** escolhida a forma Pix (estadia na entrada e na saída, lavagem na venda e na entrega, receber conta), entra uma etapa só do QR: o valor exato, o QR grande, "Copiar código Pix" e o tempo que falta (vale 15 minutos). O celular consulta a cada 3 segundos; caiu o Pix, aparece "Pix recebido" com o nome de quem pagou, pede o PIN e registra. Se o registro falhar (internet, PIN cancelado), o botão Concluir tenta de novo com o mesmo Pix.
 - **Preço congelado:** enquanto o QR está na tela o valor não muda. A saída da estadia e a entrega da lavagem usam a hora do cálculo mostrado (até 20 minutos), para o cliente que demorou no Pix não cair na hora seguinte.
 - **Segurança:** o registro só aceita Pix pago, de mesmo valor e ainda não usado; o pagamento guarda o txid. Voltar ou desistir tira o QR do ar no Inter (antes confere se não acabou de ser pago).

@@ -9,12 +9,15 @@ use App\Models\Empresa;
 use App\Models\FormaPagamento;
 use App\Models\Integracao;
 use App\Models\OrdemServico;
+use App\Models\Usuario;
 use App\Servicos\Baixa;
 use App\Support\Atividades;
 use App\Support\Formato;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -284,7 +287,7 @@ class Boletos
      * Emite o boleto da cobrança. $aplicarRegras: null = automático (sem regras quando há primeira
      * mensalidade ou proporcional). Erro de cadastro ou do Inter: ValidationException com a mensagem.
      */
-    public static function emitir(Cobranca $cob, ?InterCliente $api = null, ?bool $aplicarRegras = null, ?Carbon $vencimentoEscolhido = null): Boleto
+    public static function emitir(Cobranca $cob, ?InterCliente $api = null, ?bool $aplicarRegras = null, ?Carbon $vencimentoEscolhido = null, ?Usuario $usuario = null): Boleto
     {
         $integracao = self::integracao();
         if (! in_array($cob->situacao, ['aberta', 'parcial'], true)) {
@@ -321,38 +324,109 @@ class Boletos
         $regras['desconto_negociado'] = $negociado;
         $regras['desconto_ate_dias'] = $prazo;
         $regras['prazo_dias'] = $prazo;
-        $seq = Boleto::where('cobranca_id', $cob->id)->count() + 1;
-        $b = Boleto::create([
-            'cobranca_id' => $cob->id,
-            'cliente_id' => $cob->cliente_id,
-            'seu_numero' => mb_substr($cob->numero.'-'.$seq, 0, 15),
-            'valor' => $valor,
-            'vencimento' => $vencimento,
-            'regras' => $regras,
-            'criado_por' => Auth::id(),
-        ]);
+        // trava a cobrança: a fila e a tela (ou dois cliques) nunca geram dois boletos da mesma cobrança
+        $b = DB::transaction(function () use ($cob, $valor, $vencimento, $regras, $usuario) {
+            $atual = Cobranca::whereKey($cob->id)->lockForUpdate()->first();
+            if (! in_array($atual->situacao, ['aberta', 'parcial'], true)) {
+                self::erro("Cobrança {$cob->numero}: só dá para gerar boleto de cobrança em aberto.");
+            }
+            if (self::ativo($cob)) {
+                self::erro("Cobrança {$cob->numero} já tem boleto. Cancele o atual para gerar outro.");
+            }
+            $atual->update(['boleto_pedido_em' => null, 'boleto_pedido_erro' => null]); // sai da fila antes de chamar o Inter
+
+            return Boleto::create([
+                'cobranca_id' => $cob->id,
+                'cliente_id' => $cob->cliente_id,
+                'seu_numero' => mb_substr($cob->numero.'-'.(Boleto::where('cobranca_id', $cob->id)->count() + 1), 0, 15),
+                'valor' => $valor,
+                'vencimento' => $vencimento,
+                'regras' => $regras,
+                'criado_por' => $usuario?->id ?? Auth::id(),
+            ]);
+        });
         $api ??= new InterCliente($integracao);
         try {
             $b->update(['codigo_solicitacao' => $api->emitir(self::montar($b, $cob, $regras, (string) $empresa->config('cobranca_instrucoes')))]);
         } catch (InterErro $e) {
             $b->update(['situacao' => 'falha', 'erro' => mb_substr($e->getMessage(), 0, 255)]);
             self::erro("Cobrança {$cob->numero}: o Inter recusou o boleto — ".$e->getMessage());
+        } catch (ConnectionException) {
+            // sem resposta não dá para saber se o Inter criou: o boleto fica "em emissão" e bloqueia outro até alguém conferir
+            $b->update(['erro' => self::SEM_RESPOSTA]);
+            self::erro("Cobrança {$cob->numero}: ".self::SEM_RESPOSTA);
         }
-        Atividades::registrar('boleto_emitido', 'cobrança '.$cob->numero.' de '.$cob->cliente->nome.': '.Formato::moeda($valor).', vencimento '.$b->vencimento->format('d/m/Y'));
-        // a linha digitável e o Pix ficam prontos em segundos: tenta algumas vezes antes de devolver
-        foreach ([2, 3, 4] as $espera) {
-            app()->runningUnitTests() || sleep($espera);
-            try {
-                self::atualizar($b, $api);
-            } catch (Throwable) {
-                // fica "em emissão"; a consulta periódica completa depois
-            }
-            if ($b->situacao !== 'em_processamento') {
-                break;
-            }
+        Atividades::registrar('boleto_emitido', 'cobrança '.$cob->numero.' de '.$cob->cliente->nome.': '.Formato::moeda($valor).', vencimento '.$b->vencimento->format('d/m/Y'), $usuario);
+        // uma consulta só, sem espera: não ficou pronto, a tela e a consulta periódica completam depois
+        try {
+            self::atualizar($b, $api);
+        } catch (Throwable) {
         }
 
         return $b->refresh();
+    }
+
+    public const SEM_RESPOSTA = 'O Inter não respondeu: confira no Inter se o boleto foi criado. Se não foi, cancele este aqui e gere outro.';
+
+    /** põe a cobrança na fila: o boleto sai pelo inter:emitir, sem segurar a tela. $regras: como em emitir() */
+    public static function pedir(Cobranca $cob, ?bool $regras = null): void
+    {
+        $cob->update(['boleto_pedido_em' => now(), 'boleto_pedido_regras' => $regras, 'boleto_pedido_por' => Auth::id(), 'boleto_pedido_erro' => null]);
+    }
+
+    /**
+     * Gera os boletos da fila da empresa, um por vez, até o limite de tempo ($ate, em microtime). Cada pedido é tentado
+     * uma vez só: o que falha sai da fila com o motivo. Inter sem resposta: para tudo e deixa o resto na fila.
+     * Devolve [gerados, erros].
+     */
+    public static function processarFila(?InterCliente $api = null, ?float $ate = null): array
+    {
+        $ate ??= microtime(true) + 40;
+        $integracao = Integracao::inter();
+        if (! $integracao || ! $integracao->ativo || ! $integracao->completa()) {
+            return [0, []];
+        }
+        // paga, cancelada ou levada enquanto esperava: não precisa mais de boleto
+        Cobranca::whereNotNull('boleto_pedido_em')->whereNotIn('situacao', ['aberta', 'parcial'])->update(['boleto_pedido_em' => null]);
+        $fila = Cobranca::whereNotNull('boleto_pedido_em')->orderBy('boleto_pedido_em')->orderBy('id')->limit(60)->pluck('id');
+        $pausa = 'inter_fila_pausa_'.$integracao->empresa_id;
+        if ($fila->isEmpty() || Cache::has($pausa)) {
+            return [0, []];
+        }
+        try {
+            $api ??= new InterCliente($integracao);
+            $api->token(); // sem conexão ou credencial recusada: nem começa, a fila espera
+        } catch (Throwable $e) {
+            Cache::put($pausa, true, now()->addMinutes(5));
+
+            return [0, ['fila parada por 5 minutos: '.$e->getMessage()]];
+        }
+        // boleto da cobrança anterior (levada) não pode continuar valendo junto com o novo
+        [, $erros] = self::cancelarResolvidos($api);
+        $gerados = 0;
+        foreach ($fila as $id) {
+            if (microtime(true) >= $ate) {
+                break;
+            }
+            $cob = Cobranca::with('cliente')->whereNotNull('boleto_pedido_em')->find($id);
+            if (! $cob) {
+                continue; // já gerado pela tela
+            }
+            try {
+                self::emitir($cob, $api, $cob->boleto_pedido_regras, null, Usuario::find($cob->boleto_pedido_por));
+                $gerados++;
+            } catch (Throwable $e) {
+                $msg = $e instanceof ValidationException ? collect($e->errors())->flatten()->first() : 'Erro ao gerar o boleto: '.$e->getMessage();
+                Cobranca::whereKey($id)->update(['boleto_pedido_em' => null, 'boleto_pedido_erro' => mb_substr($msg, 0, 255)]);
+                $erros[] = $msg;
+                if (str_contains($msg, self::SEM_RESPOSTA)) {
+                    Cache::put($pausa, true, now()->addMinutes(5));
+                    break;
+                }
+            }
+        }
+
+        return [$gerados, $erros];
     }
 
     private const SITUACAO_INTER = [
@@ -392,11 +466,29 @@ class Boletos
             if (($c['situacao'] ?? '') === 'MARCADO_RECEBIDO') {
                 $b->update(['erro' => 'Marcado como recebido direto no Inter (sem dinheiro pelo boleto): dê a baixa em Receber contas.']);
             } else {
-                self::registrarPagamento($b);
+                self::tentarBaixa($b);
             }
         }
 
         return $b;
+    }
+
+    /** começo da mensagem gravada no boleto quando a baixa automática falha (a rotina procura por ela) */
+    public const ERRO_BAIXA = 'A baixa automática falhou';
+
+    /**
+     * Baixa do boleto pago; se falhar, o motivo fica no boleto (aparece na cobrança) e a rotina tenta de novo
+     * na próxima consulta, em vez de o boleto ficar "recebido" sem baixa e sem ninguém saber.
+     */
+    private static function tentarBaixa(Boleto $b): void
+    {
+        try {
+            self::registrarPagamento($b);
+        } catch (Throwable $e) {
+            $b->update(['erro' => mb_substr(self::ERRO_BAIXA.': '.$e->getMessage().' O sistema tenta de novo na próxima consulta.', 0, 255)]);
+
+            throw $e;
+        }
     }
 
     /**
@@ -491,6 +583,19 @@ class Boletos
                 self::atualizar($b, $api);
                 $consultados++;
                 $pagos += $b->situacao === 'recebido' ? 1 : 0;
+            } catch (Throwable $e) {
+                $erros[] = 'boleto '.$b->seu_numero.': '.$e->getMessage();
+            }
+        }
+
+        // pagos sem baixa (a baixa falhou antes): tenta de novo, sem consultar o Inter. O "marcado como recebido"
+        // direto no Inter tem outro aviso no erro e não entra.
+        $semBaixa = Boleto::where('situacao', 'recebido')->whereNull('pagamento_id')
+            ->where(fn ($w) => $w->whereNull('erro')->orWhere('erro', 'like', self::ERRO_BAIXA.'%'))->orderBy('id')->limit(100)->get();
+        foreach ($semBaixa as $b) {
+            try {
+                self::tentarBaixa($b);
+                $pagos++;
             } catch (Throwable $e) {
                 $erros[] = 'boleto '.$b->seu_numero.': '.$e->getMessage();
             }

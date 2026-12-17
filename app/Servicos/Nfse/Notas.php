@@ -9,7 +9,9 @@ use App\Models\Empresa;
 use App\Models\Integracao;
 use App\Models\Nfse;
 use App\Models\OrdemServico;
+use App\Servicos\Ordens;
 use App\Support\Atividades;
+use App\Support\Formato;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -25,11 +27,13 @@ use RuntimeException;
  * - emitir(): monta a DPS, assina com o A1, envia. Emitida guarda a chave, o número e o XML da nota.
  *   Sem resposta (a conexão caiu): fica "enviando" e conferir() pergunta ao Sistema Nacional pela DPS.
  * - cancelar(): evento de cancelamento, assinado.
+ * - Imposto retido (ISS retido pelo tomador + federais retidos): o cliente paga a menos. Emitida, vira um crédito na
+ *   conta dele (descontado da cobrança); cancelada, o crédito é cancelado ou, se já foi usado, vira um débito.
  */
 class Notas
 {
     /** tipos de serviço que entram em nota (crédito e débito são ajustes, não serviço) */
-    public const TIPOS = ['mensalidade', 'servico', 'estadia'];
+    public const TIPOS = ['mensalidade', 'servico', 'estadia', 'contrato'];
 
     /** serviços sem nota: não cancelados, com valor */
     public static function semNota(): Builder
@@ -96,7 +100,8 @@ class Notas
         if ($ids->isEmpty()) {
             throw ValidationException::withMessages(['nfse' => 'Escolha ao menos um serviço.']);
         }
-        $competencia = Dps::competencia();
+        $agora = Dps::horaEmissao();
+        $competencia = Dps::competencia($agora);
         $aliq = ConfigNfse::aliquotas($competencia, $empresa);
         if (! $aliq) {
             throw ValidationException::withMessages(['nfse' => 'Falta informar as alíquotas de '.Carbon::parse($competencia.'-01')->format('m/Y').' (do e-mail da contabilidade), no alto da página Notas fiscais.']);
@@ -109,7 +114,7 @@ class Notas
         $api = new SefinNacional($i);
         $serie = (string) (int) $cfg['serie'];
 
-        $nota = DB::transaction(function () use ($ids, $op, $empresa, $cfg, $api, $serie, $i, $aliq, $retido, $identificar, $fed, $competencia) {
+        $nota = DB::transaction(function () use ($ids, $op, $empresa, $cfg, $api, $serie, $i, $aliq, $retido, $identificar, $fed, $competencia, $agora) {
             $lista = self::semNota()->whereIn('id', $ids)->lockForUpdate()->get();
             if ($lista->count() !== $ids->count()) {
                 throw ValidationException::withMessages(['nfse' => 'Algum serviço já tem nota ou foi cancelado. Atualize a página.']);
@@ -120,7 +125,7 @@ class Notas
             $cliente = $lista->first()->cliente_id ? Cliente::find($lista->first()->cliente_id) : null;
             $numero = (int) Nfse::where('serie', $serie)->lockForUpdate()->max('numero_dps') + 1;
             $dps = Dps::montar($cliente, $lista, $empresa, $cfg, $api->ambiente(), $numero, $aliq,
-                ['retido' => $retido, 'identificar' => $identificar, 'fed' => $fed, 'avulso' => $op['avulso'] ?? []]);
+                ['retido' => $retido, 'identificar' => $identificar, 'fed' => $fed, 'avulso' => $op['avulso'] ?? []], $agora);
             $xml = AssinaturaXml::assinar($dps['xml'], $i->credencial('certificado'), $i->credencial('chave'));
 
             $nota = Nfse::create([
@@ -158,6 +163,7 @@ class Notas
             $nota->update(['situacao' => 'emitida', 'chave_acesso' => $chave, 'numero_nfse' => $numero, 'xml_nfse' => $xml,
                 'emitida_em' => isset($r['dados']['dataHoraProcessamento']) ? Carbon::parse($r['dados']['dataHoraProcessamento']) : now(), 'mensagem' => null]);
             Atividades::registrar('nfse_emitida', 'NFS-e '.($numero ?? $chave).' de '.number_format((float) $nota->valor, 2, ',', '.').($nota->ambiente === 'restrita' ? ' (teste)' : ''));
+            self::creditarRetencao($nota);
 
             return;
         }
@@ -204,11 +210,69 @@ class Notas
         if (! $r['ok']) {
             throw ValidationException::withMessages(['motivo' => 'O Sistema Nacional recusou o cancelamento: '.(implode(' · ', $r['erros']) ?: 'HTTP '.$r['status'])]);
         }
-        $nota->update(['situacao' => 'cancelada', 'cancelada_em' => now(), 'mensagem' => mb_substr('Cancelada: '.$motivo, 0, 1000)]);
-        OrdemServico::where('nfse_id', $nota->id)->update(['nfse_id' => null]);   // os serviços voltam para a lista
+        DB::transaction(function () use ($nota, $motivo) {
+            $nota->update(['situacao' => 'cancelada', 'cancelada_em' => now(), 'mensagem' => mb_substr('Cancelada: '.$motivo, 0, 1000)]);
+            OrdemServico::where('nfse_id', $nota->id)->update(['nfse_id' => null]);   // os serviços voltam para a lista
+            self::desfazerRetencao($nota, $motivo);
+        });
         Atividades::registrar('nfse_cancelada', 'NFS-e '.($nota->numero_nfse ?? $nota->chave_acesso).': '.$motivo);
 
         return $nota;
+    }
+
+    /** imposto retido na nota: ISS retido pelo tomador + federais retidos. O cliente paga isso a menos. */
+    public static function valorRetido(Nfse $nota): float
+    {
+        return round(($nota->iss_retido ? (float) $nota->valor_iss : 0) + (float) $nota->valor_ret_federal, 2);
+    }
+
+    /** crédito do imposto retido que a nota gerou na conta do cliente (o não cancelado) */
+    public static function creditoRetencao(Nfse $nota): ?OrdemServico
+    {
+        return OrdemServico::where('retencao_nfse_id', $nota->id)->where('tipo', 'credito')->where('situacao', '<>', 'cancelada')->first();
+    }
+
+    private static function nomeNota(Nfse $nota): string
+    {
+        return 'NFS-e '.($nota->numero_nfse ?: 'DPS '.$nota->numero_dps).($nota->ambiente === 'restrita' ? ' (teste)' : '');
+    }
+
+    /** nota emitida com imposto retido: crédito na conta do cliente, uma vez por nota (nota de testes também, para conferir) */
+    private static function creditarRetencao(Nfse $nota): void
+    {
+        $valor = self::valorRetido($nota);
+        $cliente = $nota->cliente_id ? Cliente::find($nota->cliente_id) : null;
+        if ($valor <= 0 || ! $cliente || OrdemServico::where('retencao_nfse_id', $nota->id)->exists()) {
+            return;
+        }
+        $partes = array_filter([
+            $nota->iss_retido && (float) $nota->valor_iss > 0 ? 'ISS retido '.Formato::moeda($nota->valor_iss) : null,
+            (float) $nota->valor_ret_federal > 0 ? 'federais retidos '.Formato::moeda($nota->valor_ret_federal) : null,
+        ]);
+        DB::transaction(function () use ($cliente, $valor, $nota, $partes) {
+            $o = Ordens::lancarNaConta($cliente, 'credito', $valor, 'Imposto Retido no Tomador · '.self::nomeNota($nota), null, implode('; ', $partes));
+            $o->update(['retencao_nfse_id' => $nota->id]);
+        });
+    }
+
+    /**
+     * Nota cancelada: o crédito do imposto retido sai. Em aberto, é cancelado (se estava numa cobrança, ela fica pedindo
+     * para ser refeita); já usado num pagamento, o cliente passa a dever o valor: débito na conta dele.
+     */
+    private static function desfazerRetencao(Nfse $nota, string $motivo): void
+    {
+        $credito = self::creditoRetencao($nota);
+        if (! $credito) {
+            return;
+        }
+        if ($credito->situacao === 'aberta') {
+            Ordens::cancelar($credito, self::nomeNota($nota).' cancelada: '.$motivo);
+
+            return;
+        }
+        $debito = Ordens::lancarNaConta(Cliente::findOrFail($credito->cliente_id), 'debito', (float) $credito->valor,
+            'Imposto Retido no Tomador · '.self::nomeNota($nota).' cancelada', null, 'Nota cancelada depois de o desconto ser usado: '.$motivo);
+        $debito->update(['retencao_nfse_id' => $nota->id]);
     }
 
     /** pedido de registro de evento: cancelamento (e101101). Id = "PRE" + chave(50) + "101101" */

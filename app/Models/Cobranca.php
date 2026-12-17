@@ -19,7 +19,8 @@ class Cobranca extends Modelo
 
     protected function casts(): array
     {
-        return ['emitida_em' => 'datetime', 'vencimento' => 'date:Y-m-d', 'total' => 'decimal:2', 'desconto' => 'decimal:2', 'cancelada_em' => 'datetime'];
+        return ['a_parte' => 'boolean', 'emitida_em' => 'datetime', 'vencimento' => 'date:Y-m-d', 'total' => 'decimal:2', 'desconto' => 'decimal:2', 'cancelada_em' => 'datetime',
+            'boleto_pedido_em' => 'datetime', 'boleto_pedido_regras' => 'boolean'];
     }
 
     public function cliente(): BelongsTo

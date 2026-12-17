@@ -29,8 +29,15 @@ class EstadiaController extends Controller
             'codigo' => $e->codigo,
             'rotulo' => $e->rotulo(),
             'placa' => $e->placa,
+            'identificador' => $e->identificador,
+            'veiculo' => $e->veiculoTexto(),
             'modelo' => $e->modelo,
-            'diaria' => $e->pacote_id ? ['nome' => $e->pacote?->nome, 'valor' => (float) $e->valor_pacote] : null,
+            'servico' => $e->servico(),
+            'modalidade' => $e->modalidade_id ? ['id' => $e->modalidade_id, 'nome' => $e->modalidade?->nome] : null,
+            // valet: a saída oferece "sem cobrança"; no valet de contrato, "na conta de" já sugere o cliente do contrato
+            'valet' => (bool) $e->modalidade?->pede_identificador,
+            'conta_padrao' => $e->modalidade?->contrato?->cliente?->only(['id', 'nome']),
+            'diaria' => $e->temPacote() ? ['nome' => $e->pacote_nome ?? $e->pacote?->nome ?? 'Diária', 'valor' => (float) $e->valor_pacote] : null,
             'pago_entrada' => (float) $e->pago_entrada,
             'retirada' => $e->retirada_nome ? $e->retirada_nome.' ('.$e->retirada_documento.')' : null,
             'pdv' => $e->aparelho_id ? true : false,
@@ -81,12 +88,15 @@ class EstadiaController extends Controller
         return back()->with('sucesso', 'Entrada de '.$e->rotulo().' às '.$e->entrada->format('H:i').' (ticket '.$e->numero.').');
     }
 
-    /** campos da entrada que a gestão e o PDV têm em comum (modelo, diária marcada e pagamento dela) */
+    /** campos da entrada que a gestão e o PDV têm em comum (modelo, diária marcada ou modalidade e o pagamento na entrada) */
     public static function regrasEntrada(): array
     {
         return [
             'modelo' => ['nullable', 'string', 'max:40'],
+            'modalidade_id' => ['nullable', 'integer'],
+            'identificador' => ['nullable', 'string', 'max:20'], // valet: a tag colocada no carro (Estadias::entrar confere)
             'pacote_id' => ['nullable', 'integer'],
+            'valor_entrada' => ['nullable', 'numeric', 'min:0', 'max:100000'],
             'pagar_agora' => ['nullable', 'boolean'],
             'forma_pagamento_id' => ['nullable', 'integer'],
             'parcelas' => ['nullable', 'integer', 'min:1', 'max:24'],
@@ -98,7 +108,7 @@ class EstadiaController extends Controller
     public static function regrasSaida(): array
     {
         return [
-            'destino' => ['required', 'in:pago,conta,mensalista'],
+            'destino' => ['required', 'in:pago,conta,mensalista,sem_cobranca'],
             'conta_cliente_id' => ['nullable', 'integer'],
             'convenio_id' => ['nullable', 'integer'],
             'forma_pagamento_id' => ['nullable', 'integer'],

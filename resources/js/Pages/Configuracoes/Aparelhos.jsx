@@ -1,4 +1,4 @@
-import { router, useForm } from '@inertiajs/react'
+import { Link, router, useForm } from '@inertiajs/react'
 import { useState } from 'react'
 import AbasConfiguracoes from '../../Components/AbasConfiguracoes'
 import TituloPagina from '../../Components/TituloPagina'
@@ -10,7 +10,20 @@ const SITUACAO = {
 }
 
 /** Configurações › Aparelhos (PDV): o celular do balcão é pareado com um código de 6 dígitos. */
-export default function Aparelhos({ aparelhos, unidades, codigo, pin_memoria_min: memoria, endereco_pdv: enderecoPdv }) {
+/** modo valet: a gestão prende o aparelho numa modalidade que pede o identificador */
+function Modo({ a, modalidades }) {
+    if (!modalidades.length && !a.modalidade_id) return null
+    return (
+        <select className="form-select form-select-sm mt-1" style={{ maxWidth: 220 }} aria-label={`Modo de ${a.nome}`} value={a.modalidade_id || ''}
+            onChange={(e) => router.put(`/configuracoes/aparelhos/${a.id}/modo`, { modalidade_id: e.target.value || null }, { preserveScroll: true })}>
+            <option value="">PDV completo</option>
+            {modalidades.map((m) => <option key={m.id} value={m.id}>Só {m.nome} (caixa próprio)</option>)}
+            {a.modalidade_id && !modalidades.some((m) => m.id === a.modalidade_id) && <option value={a.modalidade_id}>Só {a.modo} (inativa)</option>}
+        </select>
+    )
+}
+
+export default function Aparelhos({ aparelhos, unidades, modalidades = [], codigo, pin_memoria_min: memoria, endereco_pdv: enderecoPdv }) {
     const novo = useForm({ nome: '', unidade_id: '' })
     const cfg = useForm({ pin_memoria_min: memoria })
     const [desativar, setDesativar] = useState(null)
@@ -39,7 +52,8 @@ export default function Aparelhos({ aparelhos, unidades, codigo, pin_memoria_min
                                     {aparelhos.length === 0 && <tr><td colSpan="4" className="text-center text-muted py-4">Nenhum aparelho ainda.</td></tr>}
                                     {aparelhos.map((a) => (
                                         <tr key={a.id} className={a.situacao === 'desativado' ? 'inativo' : undefined}>
-                                            <td><div className="fw-semibold">{a.nome}</div><div className="small text-muted">{a.unidade || 'Unidade padrão'}{a.versao_app ? ` · app ${a.versao_app}` : ''}</div></td>
+                                            <td><div className="fw-semibold">{a.nome}</div><div className="small text-muted">{a.unidade || 'Unidade padrão'}{a.versao_app ? ` · app ${a.versao_app}` : ''}</div>
+                                                {a.situacao !== 'desativado' && <Modo a={a} modalidades={modalidades} />}</td>
                                             <td><span className={`selo ${SITUACAO[a.situacao][1]}`}>{SITUACAO[a.situacao][0]}</span>{a.situacao === 'aguardando' && <div className="small text-muted">até {dataHora(a.codigo_expira_em)}</div>}</td>
                                             <td className="d-none d-md-table-cell small text-muted">{a.ultimo_acesso_em ? dataHora(a.ultimo_acesso_em) : '—'}</td>
                                             <td className="text-end text-nowrap">
@@ -55,7 +69,10 @@ export default function Aparelhos({ aparelhos, unidades, codigo, pin_memoria_min
                                 </tbody>
                             </table>
                         </div>
-                        <div className="card-footer small text-muted">"Parear de novo" gera outro código e desliga o celular que estava pareado (ex.: celular trocado ou perdido).</div>
+                        <div className="card-footer small text-muted">"Parear de novo" gera outro código e desliga o celular que estava pareado (ex.: celular trocado ou perdido).
+                            {modalidades.length > 0
+                                ? ' "Só Valet": o aparelho só faz a entrada daquele valet (busca pela tag) e tem caixa próprio, fechado à parte.'
+                                : <> Modo valet (aparelho que só faz o valet, com caixa próprio): primeiro marque <strong>"Pede identificador (valet)"</strong> na modalidade, em <Link href="/configuracoes/tarifas">Tabelas de estadia</Link>; aí aparece a escolha abaixo do nome de cada aparelho.</>}</div>
                     </div>
                 </div>
                 <div className="col-lg-4">

@@ -21,7 +21,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Caixa do balcão (PDV, parte 8.3). Só o que passa pelo PDV entra aqui: recebimentos feitos no celular e os
- * movimentos da gaveta. Um caixa aberto por vez; o fechamento (do gerente) abre o próximo com o troco deixado.
+ * movimentos da gaveta. Um caixa aberto por vez (um do balcão e um por modalidade em modo valet); o fechamento (do gerente) abre o próximo com o troco deixado.
  * Ver docs/15-plano-pdv.md (Caixa).
  */
 class Caixas
@@ -31,16 +31,39 @@ class Caixas
         throw ValidationException::withMessages([$campo => $msg]);
     }
 
-    /** o caixa aberto; se não houver, abre com o troco que ficou no último fechamento */
+    /**
+     * Modalidade do caixa deste aparelho: no modo valet, o caixa é o da modalidade (separado do balcão); vazio = balcão.
+     */
+    public static function modalidadeDoAparelho(): ?int
+    {
+        $a = request()?->attributes->get('aparelho');
+
+        return $a?->modalidade_id ? (int) $a->modalidade_id : null;
+    }
+
+    /** caixas do balcão ou da modalidade (modo valet) */
+    public static function doTipo(?int $modalidadeId)
+    {
+        return Caixa::query()->when($modalidadeId, fn ($q) => $q->where('modalidade_id', $modalidadeId), fn ($q) => $q->whereNull('modalidade_id'));
+    }
+
+    /** o caixa aberto, sem abrir um (ex.: o Início só olha) */
+    public static function aberto(): ?Caixa
+    {
+        return self::doTipo(self::modalidadeDoAparelho())->where('situacao', 'aberto')->orderBy('id')->first();
+    }
+
+    /** o caixa aberto deste aparelho (balcão ou valet); se não houver, abre com o troco que ficou no último fechamento dele */
     public static function atual(): Caixa
     {
-        $c = Caixa::where('situacao', 'aberto')->orderBy('id')->first();
+        $mod = self::modalidadeDoAparelho();
+        $c = self::doTipo($mod)->where('situacao', 'aberto')->orderBy('id')->first();
         if ($c) {
             return $c;
         }
-        $ultimo = Caixa::where('situacao', 'fechado')->orderByDesc('id')->first();
+        $ultimo = self::doTipo($mod)->where('situacao', 'fechado')->orderByDesc('id')->first();
 
-        return Caixa::create(['unidade_id' => Ordens::unidadePadrao(), 'aberto_em' => now(), 'aberto_por' => Auth::id(),
+        return Caixa::create(['unidade_id' => Ordens::unidadePadrao(), 'modalidade_id' => $mod, 'aberto_em' => now(), 'aberto_por' => Auth::id(),
             'troco_inicial' => (float) ($ultimo?->troco_deixado ?? 0)]);
     }
 

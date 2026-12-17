@@ -224,7 +224,7 @@ class InterController extends Controller
 
     /**
      * Regras particulares de um cliente: cada grupo (multa, juros, desconto, baixa) marcado como
-     * particular substitui o da empresa; os outros seguem o padrão.
+     * particular substitui o da empresa; os outros seguem o padrão. Grava também se o boleto sai junto com a cobrança.
      */
     public function cliente(Request $request, Cliente $cliente): RedirectResponse
     {
@@ -243,9 +243,13 @@ class InterController extends Controller
                 }
             }
         }
-        $cliente->update(['regras_boleto' => $regras ?: null]);
-        Atividades::registrar('cliente_regras_boleto', 'cliente '.$cliente->id.' ('.$cliente->nome.'): '.($regras ? 'regras particulares do boleto '.json_encode($regras) : 'volta ao padrão da empresa'));
+        $junto = $request->validate(['boleto_com_cobranca' => ['sometimes', 'boolean']]);
+        $antes = (bool) $cliente->boleto_com_cobranca;
+        $cliente->update(['regras_boleto' => $regras ?: null] + $junto);
+        $t = fn (bool $v) => $v ? 'ativado' : 'desativado';
+        Atividades::registrar('cliente_regras_boleto', 'cliente '.$cliente->id.' ('.$cliente->nome.'): '.'boleto junto com a cobrança '.$t($antes).' → '.$t((bool) $cliente->boleto_com_cobranca)
+            .'; '.($regras ? 'regras particulares do boleto '.json_encode($regras) : 'regras da empresa'));
 
-        return back()->with('sucesso', $regras ? 'Regras particulares do boleto salvas para '.$cliente->nome.'.' : $cliente->nome.' volta a seguir as regras da empresa.');
+        return back()->with('sucesso', 'Regras do boleto de '.$cliente->nome.' salvas.');
     }
 }

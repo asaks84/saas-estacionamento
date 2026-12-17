@@ -41,6 +41,73 @@ class TarifadorParidadeTest extends TestCase
         }
     }
 
+    private const ARQUIVO_MODALIDADES = __DIR__.'/../../js/fixtures/tarifador-modalidades.json';
+
+    /** modalidades (Cruzeiro, Valet…): preço fechado em noites, horas ou sem limite + excedente pela tabela normal */
+    public function test_casos_das_modalidades_batem_com_o_arquivo_do_javascript(): void
+    {
+        $casos = self::gerarModalidades();
+        if (getenv('PDV_GERAR_FIXTURE')) {
+            file_put_contents(self::ARQUIVO_MODALIDADES, json_encode($casos, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION)."\n");
+        }
+        $this->assertFileExists(self::ARQUIVO_MODALIDADES, 'Gere o arquivo: PDV_GERAR_FIXTURE=1 php artisan test --filter=TarifadorParidade');
+        $salvo = json_decode((string) file_get_contents(self::ARQUIVO_MODALIDADES), true);
+        $this->assertCount(count($casos), $salvo);
+        foreach ($casos as $i => $c) {
+            $this->assertSame($salvo[$i]['esperado'], json_decode(json_encode($c['esperado'], JSON_PRESERVE_ZERO_FRACTION), true),
+                "Caso {$i} das modalidades mudou no PHP. Se foi de propósito, gere o arquivo de novo e ajuste o tarifador do celular.");
+        }
+    }
+
+    private static function gerarModalidades(): array
+    {
+        mt_srand(2711);
+        $casos = [];
+        for ($i = 0; $i < 300; $i++) {
+            $tabela = self::tabela();
+            $entrada = Carbon::create(2026, 11, 1, 0, 0, 0, 'America/Sao_Paulo')->addMinutes(mt_rand(0, 10 * 1440));
+            $medida = mt_rand(0, 2);
+            $estadia = ['entrada' => $entrada->format('Y-m-d H:i'), 'pacote_id' => 1, 'valor_pacote' => (float) mt_rand(20, 400),
+                'modalidade_id' => 1, 'modalidade_nome' => ['Cruzeiro', 'Viagem', 'Valet'][mt_rand(0, 2)], 'pacote_nome' => ['3 noites', 'Restaurante', '7 noites'][mt_rand(0, 2)],
+                'pacote_duracao_min' => $medida === 1 ? [60, 180, 300][mt_rand(0, 2)] : null, 'pacote_noites' => $medida === 0 ? mt_rand(1, 7) : null, 'pago_entrada' => 0];
+            if (mt_rand(0, 2) === 0) {
+                $estadia['pago_entrada'] = (float) mt_rand(1, (int) $estadia['valor_pacote']);
+            }
+            $dur = match (mt_rand(0, 3)) {
+                0 => mt_rand(0, 600),
+                1 => mt_rand(0, 3 * 1440),
+                2 => mt_rand(5 * 1440, 9 * 1440),
+                default => mt_rand(0, 9 * 1440),
+            };
+            $saida = $entrada->copy()->addMinutes($dur);
+            $conv = $estadia['pago_entrada'] > 0 ? null : self::convenio();
+            $casos[] = ['tabela' => $tabela, 'estadia' => $estadia, 'saida' => $saida->format('Y-m-d H:i'), 'convenio' => $conv,
+                'esperado' => self::calcularModalidade($tabela, $estadia, $saida, $conv)];
+        }
+
+        return $casos;
+    }
+
+    /** mesmo cálculo de Estadias::calcular para estadia de modalidade, sem banco */
+    private static function calcularModalidade(array $tabela, array $e, Carbon $saida, ?array $conv): array
+    {
+        $t = new Tarifador($tabela);
+        $entrada = Carbon::parse($e['entrada'], 'America/Sao_Paulo');
+        $pacote = ['nome' => $e['modalidade_nome'].' '.$e['pacote_nome'], 'valor' => $e['valor_pacote'], 'duracao' => $e['pacote_duracao_min'], 'noites' => $e['pacote_noites']];
+        $r = Tarifador::pacoteFechado($pacote, $t, $entrada, $saida);
+        $c = null;
+        if ($conv) {
+            $c = new Convenio(['ativo' => true]);
+            $c->setRelation('cliente', new Cliente(['nome' => $conv['nome']]));
+            $c->setRelation('regras', collect([new ConvenioRegra(['servico_id' => null] + $conv['regra'])]));
+        }
+        $div = Convenios::dividir($c, 'estadia', $r['valor'], $r['minutos'], fn (int $min) => Tarifador::pacoteFechado($pacote, $t, $entrada, $entrada->copy()->addMinutes($min))['valor']);
+
+        return ['minutos' => $r['minutos'], 'valor' => (float) $r['valor'], 'detalhes' => $r['detalhes'],
+            'convenio' => (float) $div['convenio'], 'cliente' => (float) $div['cliente'], 'regra' => $div['regra'],
+            'a_pagar' => round(max(0, $div['cliente'] - (float) $e['pago_entrada']), 2)];
+    }
+
     private static function gerar(): array
     {
         mt_srand(8702);

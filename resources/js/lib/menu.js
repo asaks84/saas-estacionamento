@@ -28,14 +28,14 @@ const MENU_NUCLEO = [
         grupo: 'Gestão',
         itens: [
             { rotulo: 'Contas em aberto', href: '/contas/abertas', icone: 'dinheiro', permissao: 'contas_aberto', rapido: true, acende: ['/contas'] },
-            { rotulo: 'Cobranças', href: '/cobrancas', icone: 'documento', acende: ['/cobrancas'] },
-            { rotulo: 'Avisos de cobrança', href: '/avisos', icone: 'alerta', acende: ['/avisos'] },
+            { rotulo: 'Cobranças', href: '/cobrancas', icone: 'documento', acende: ['/cobrancas', '/avisos'] },
             { rotulo: 'Contas a pagar', href: '/pagar', icone: 'documento', permissao: 'contas_pagar', acende: ['/pagar', '/fornecedores'] },
             { rotulo: 'Resultado e caixa', href: '/resultado', icone: 'grafico', permissao: 'resultado', acende: ['/resultado'] },
             { rotulo: 'Funcionários', href: '/funcionarios', icone: 'pessoas', permissao: 'contas_pagar', acende: ['/funcionarios'] },
             { rotulo: 'Extrato bancário', href: '/extrato', icone: 'banco', permissao: 'extrato', acende: ['/extrato'] },
             { rotulo: 'Recebimentos', href: '/relatorios/recebimentos', icone: 'grafico', permissao: 'faturamento', acende: ['/relatorios/recebimentos'] },
             { rotulo: 'Notas fiscais', href: '/notas-fiscais', icone: 'documento', permissao: 'nfse', acende: ['/notas-fiscais'] },
+            { rotulo: 'Contratos de serviço', href: '/contratos-servico', icone: 'documento', permissao: 'contratos_servico', acende: ['/contratos-servico'] },
         ],
     },
     {

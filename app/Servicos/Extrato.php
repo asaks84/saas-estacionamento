@@ -19,12 +19,13 @@ class Extrato
     public const TAMANHO_MAX_KB = 2048;
 
     /**
-     * Devolve ['entradas' => [...], 'saidas' => n, 'erro' => ''].
+     * Devolve ['entradas' => [...], 'saidas' => n, 'lista_saidas' => [...], 'erro' => ''].
      * Cada entrada: id, data (AAAA-MM-DD), valor, tipo, nome, documento, conta, descricao.
+     * Cada saída (contas pagas, Pix enviados): id, data, valor (positivo), descricao; conferidas na tela com as contas pagas.
      */
     public static function lerCsv(string $texto): array
     {
-        $res = ['entradas' => [], 'saidas' => 0, 'erro' => ''];
+        $res = ['entradas' => [], 'saidas' => 0, 'lista_saidas' => [], 'erro' => ''];
         $texto = preg_replace('/^\xEF\xBB\xBF/', '', $texto);
         if (trim($texto) === '') {
             return ['erro' => 'O arquivo está vazio.'] + $res;
@@ -61,13 +62,16 @@ class Extrato
             if (! $data || $valor === null) {
                 continue;
             }
+            $id = isset($col['id']) && ! empty($c[$col['id']]) ? trim($c[$col['id']])
+                : 'h'.substr(sha1($data.'|'.$valor.'|'.$desc), 0, 40); // banco sem identificador
             if ($valor <= 0) {
                 $res['saidas']++;
+                if ($valor < 0) {
+                    $res['lista_saidas'][] = ['id' => mb_substr($id, 0, 64), 'data' => $data, 'valor' => round(-$valor, 2), 'descricao' => mb_substr($desc, 0, 160)];
+                }
 
                 continue;
             }
-            $id = isset($col['id']) && ! empty($c[$col['id']]) ? trim($c[$col['id']])
-                : 'h'.substr(sha1($data.'|'.$valor.'|'.$desc), 0, 40); // banco sem identificador
             $res['entradas'][] = ['id' => mb_substr($id, 0, 64), 'data' => $data, 'valor' => $valor, 'descricao' => mb_substr($desc, 0, 300)] + self::lerDescricao($desc);
         }
         if (! $res['entradas'] && ! $res['saidas']) {

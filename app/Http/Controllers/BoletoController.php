@@ -9,6 +9,7 @@ use App\Servicos\Inter\InterCliente;
 use App\Servicos\Inter\InterErro;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
 
 /** Boleto com Pix do Inter na tela da cobrança: gerar, atualizar, PDF e cancelar. */
@@ -52,7 +53,8 @@ class BoletoController extends Controller
         try {
             $pdf = (new InterCliente(Boletos::integracao()))->pdf($boleto->codigo_solicitacao);
         } catch (InterErro $e) {
-            return back()->with('erro', 'O Inter não devolveu o PDF: '.$e->getMessage());
+            // o PDF abre em aba nova: voltar (back) levaria ao último endereço da sessão, que pode ser o PDF de uma nota
+            return Inertia::render('Erro', ['status' => 502, 'mensagem' => 'O Inter não devolveu o PDF: '.$e->getMessage()])->toResponse(request()); // 200 de propósito: hospedagens e proxies (ex.: Cloudflare) trocam respostas 5xx pela página deles e a mensagem some
         }
 
         return response($pdf, 200, [

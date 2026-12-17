@@ -4,7 +4,58 @@ Alterações do sistema, da mais nova para a mais antiga. Um bloco por dia (`## 
 
 ---
 
+## 16/12/2026
+
+### Trazido do ERP Local: 37 commits de 30/11 a 16/12
+
+Commits do ERP Local de `723a689` a `ac4bb77` (tudo depois de `9d746de`), aplicados um a um com mesclagem de 3 vias, caminhos traduzidos para o módulo Estacionamento. Detalhes de cada regra nos documentos de `docs/` (vieram junto) e nas decisões de `docs/12-decisoes.md`.
+
+- **Cobranças:** ordem na conta do cliente vence no próximo vencimento sem cobrança emitida; cobrança do contrato de serviço e a do fechamento semanal/a cada X dias do convênio são **à parte** e não bloqueiam a do mês; ordem cobrada vence junto com a cobrança; "Gerar boleto junto com a cobrança" como opção do cliente (desligada por padrão); boletos da emissão em lote **por fila** (`inter:emitir`, a cada minuto, por empresa); aba Imprimir cobranças (via do cliente); avisos de cobrança viram a terceira aba de Cobranças; botão "Enviar aviso de atraso"; "vence hoje" do WhatsApp não sai depois do vencimento.
+- **NFS-e:** Imposto Retido no Tomador descontado da cobrança (crédito ligado à nota; "Refazer" a cobrança em aberto); folga de 2 minutos na hora da emissão (E0008); filtro De/Até na aba Notas; produção no leiaute antigo (sem finNFSe) enquanto usar a versão 1.01; **DANFSe v2.0 gerado pelo sistema** (a API do ADN foi suspensa), em uma folha, com o logo oficial em `public/imagens/nfse-logo.png`; PDF da nota/boleto com falha mostra o erro (tela de erro com código 200).
+- **Clientes:** nome fantasia (CNPJ) nas buscas; dados da nota fiscal diferentes do cadastro; veículos removidos fora da ficha; maiúsculas ao digitar.
+- **Extrato:** cada Pix marca só as contas que pagou, sem criar débito (`resources/js/lib/conciliar.js`); saídas do CSV com "Lançar conta paga" preenchido; ignorar saída que não é conta, com reativar.
+- **Contas a pagar:** funcionário na conta (vale-transporte, benefícios); boleto e comprovante em anexos separados; "Ver anexo" na lista e na edição; botão "Ver contas" visível no tema escuro.
+- **Módulo Estacionamento:** parte na entrada só na modalidade com "Aceita parte na entrada" (migration do módulo `2026_12_16_000001_modalidade_aceita_parcial`); valet oculto na Entrada do PDV completo; entrega da lavagem de carro de cliente pergunta pagar agora ou na conta; Pátio: "Já pagou" ao encerrar estadia esquecida.
+- **Usuários:** "Operador do PDV" no cadastro manda no PIN.
+- **Segurança:** auditoria das telas da gestão (5 achados) e dos comandos agendados e bibliotecas (5 achados), com `tests/Feature/SegurancaGestaoTest.php`; Laravel `^13.44.1`, smalot/pdfparser `^2.15`, node-forge `^1.4.4` (`composer.lock` e `package-lock.json` iguais aos do Local).
+- **Migrations do núcleo:** `2026_12_17` a `2026_12_26` (cobrança à parte, operador do PDV, boleto com cobrança, fila de boleto, nome fantasia e dados da nota, ordens vencem com a cobrança, funcionário nas contas a pagar, retenção da nota, saídas ignoradas do extrato, comprovante de pagamento).
+- **Adaptações ao SaaS:** `use` que faltavam (classes que no Local estão no mesmo namespace) em `AparelhoController`, `Estadias` e `Vendas` do módulo e em três testes do módulo; textos "Valet" do núcleo voltam a "contrato de serviço" (`Cobrancas`, `Relatorios`, `Cobrancas/Imprimir.jsx`, `ContratosServicoTest`, docs 00, 05, 06, 08 e 12); comentário da Hostinger no `BoletoController` ficou genérico; `docs/17`: a conversa do "Black October" ficou só com o que vale para o SaaS; `docs/14` mantém o texto do SaaS com o `inter:emitir`; a decisão do Local que renomeia o contrato para "Valet" não entrou. Ligações novas do núcleo com o estacionamento (convênio na cobrança do mês, municípios do DANFSe) anotadas no item 5 de `docs/saas/04-multiplos-produtos.md`.
+- Testes: 382 de 383 (falha só o `BackupDriveTest`, permissão de arquivo do Windows deste ambiente, já falhava antes); JavaScript 20 de 20; build ok. **Falta:** `php artisan migrate` no PC, atualizar a pasta `vendor` (o Laravel daqui é 13.40; o lock pede 13.45, que já está no `vendor` do Local) e `npm install`, e testar no navegador/celular (cobrança à parte, fila de boletos, DANFSe, extrato, contas a pagar, entrega de lavagem no PDV).
+
+## 28/11/2026
+
+### Trazido do ERP Local: contratos de serviço e valet (tag, modo valet, valet do contrato)
+
+Commits do ERP Local `036b564` e `9d746de`, aplicados à mão e adaptados aos módulos. Decisão registrada: funcionalidade nova do Local que sirva ao SaaS vem para cá (`docs/saas/02-decisoes.md`, `CLAUDE.md`).
+
+- **Contratos de serviço (núcleo):** cliente sem veículo, valor combinado; cada data marcada gera uma ordem tipo "contrato"; cobrança por ordem com vencimento escolhido; cancelar data com motivo; reajuste com data; receita própria no plano de contas; NFS-e com a descrição do contrato; permissão `contratos_servico`. `app/Models/ContratoServico.php`, `ContratoServicoValor.php`, `app/Servicos/ContratosServico.php`, `ContratoServicoController.php`, `Pages/ContratosServico/*`, quadro na ficha do cliente, `Cobrancas`, `PlanoContas`, `Resultado`, `Nfse/Dps`, `Nfse/Notas`, `database/migrations/2026_12_13_000001_contratos_servico.php`, `tests/Feature/ContratosServicoTest.php`.
+- **Valet (módulo Estacionamento):** modalidade com tag obrigatória e única no pátio por unidade (placa e tamanho opcionais); papel de impressão "Ticket do valet"; saída do valet com "motorista paga", "na conta de" (cliente do contrato) ou "sem cobrança", também sem internet; entrada do valet sem pagamento parcial; modalidades inativas recolhidas em Tabelas de estadia. Migrations `app/Modulos/Estacionamento/migrations/2026_12_14_000001_identificador_modalidade.php` e `2026_12_15_000001_valet_do_contrato.php`; `Estadias`, `Patio`, `EstadiasSemInternet`, `TicketPdvController` (busca pela tag), `TarifaController` (tabela do valet volta para o contrato), modelos `Estadia` e `Modalidade`, telas do PDV e da gestão do módulo, `tests/Modulos/Estacionamento/ValetTest.php`.
+- **Valet no contrato:** `app/Modulos/Estacionamento/Servicos/ValetContrato.php` e `Http/Controllers/ValetContratoController.php` (rotas no `rotas.php` do módulo). A tela do contrato (núcleo) recebe o bloco pelo ponto de extensão `contratoServico` e só mostra quando o módulo está ligado; contrato desativado desliga o valet (`contratoServicoAlterado`).
+- **Modo valet do aparelho:** Configurações › Aparelhos, "Só Valet X"; caixa próprio (`Caixas::aberto()`/`atual()` por modo), Início do PDV só com o valet. Os modos vêm do ponto de extensão `modosPdv`; `INICIO` do módulo passou a ser função do aparelho.
+- **Diferenças em relação ao Local:** no Local a tela de contratos virou "Valet" (menu, títulos, tipo da ordem, permissão); aqui continua "Contrato de serviço" (decisão em `docs/12-decisoes.md` e `docs/saas/02`). Os vínculos de aparelho/caixa/contrato com o valet foram para a lista do `docs/saas/04` (item 5). Corrigido também um texto quebrado em `docs/05` ("aparece como "Estadia""), que no Local está sem a palavra.
+- Também do Local: usuário (avatar, nome, sair) saiu do menu lateral e foi para o topo (`AppLayout.jsx`, `_layout.scss`).
+- Testes: 335 de 336 (falha só o `BackupDriveTest`, permissão de arquivo do Windows deste ambiente); JavaScript 8 de 8; build ok. **Falta:** `php artisan migrate` no PC e teste no navegador/celular (contrato com datas e cobrança, ligar valet, aparelho em modo valet, entrada/saída pela tag com e sem internet).
+
+### Trazido do ERP Local: modalidades de estadia, adicional "até", relatório de recebimentos e barra do celular
+
+Os três commits do ERP Local de 25 a 28/11 (`eda7bd3`, `0e26a58`, `98672db`) foram aplicados aqui à mão, adaptados à estrutura de módulos (exceção pontual à regra de repositório independente, a pedido do Cauê).
+
+- **Modalidades de estadia (Cruzeiro, Viagem, Valet):** tabelas por modalidade com opções de preço fechado em noites, horas ou sem limite; excedente pela tabela da Estadia normal; pagamento de parte na entrada; a estadia guarda a cópia da opção (editar a tabela não muda o preço de quem está no pátio nem apaga a diária marcada); PDV com e sem internet, pátio e histórico mostram a modalidade. Regras em `docs/05-regras-de-negocio.md`, decisão em `docs/12-decisoes.md`.
+  - Tudo no módulo Estacionamento: `app/Modulos/Estacionamento/migrations/2026_12_12_000001_modalidades_estadia.php` (primeira migration de módulo), `Models/Modalidade.php`, `Http/Controllers/ModalidadeController.php` (rotas em `rotas.php`), `Servicos/Tarifas::vigente()` ganhou `$modalidadeId` (no Local isso ficou em `Precos::tarifa`), `Servicos/Pdv/EstadiasSemInternet.php` (no Local, `SemInternet`), `Estadias`, `Tarifador`, `Patio`, `Vendas`, modelos `Estadia`, `Tarifa`, `TarifaPacote`.
+  - Telas: `resources/js/Modulos/Estacionamento/Pages/Configuracoes/Tarifas.jsx`, `TarifaForm.jsx`, `Pages/Patio/Historico.jsx`; PDV: `Modulos/Estacionamento/pdv/index.jsx` (navegação que no Local está em `pdv/App.jsx`), `pdv/offline.js` (no Local, `pdv/offline/local.js`), `pdv/offline/tarifador.js` e as telas Entrada, EstadiaEntrada, EstadiaSaida, Estadias, Lavagens.
+  - Testes: `tests/Modulos/Estacionamento/ModalidadesTest.php`, `TarifadorParidadeTest.php` (casos das modalidades), `tests/js/tarifador.test.mjs` + `tests/js/fixtures/tarifador-modalidades.json`.
+- **Lavagem: adicional com preço "até"** pede o valor ao operador (PDV e Clientes › Lançar); o servidor recusa venda "até" sem valor. Ids sem prefixo `ad-` (bloqueador de anúncio escondia o campo; regra 10 em `docs/13-desenvolvimento.md`). `app/Servicos/Ordens.php`, `OrdemController.php`, `Pages/Ordens/Lancar.jsx`, `Pages/Configuracoes/ServicoForm.jsx`, `LavagemController`/`LavagemPdvController` do módulo, `PdvLavagemTest`.
+- **Relatório de recebimentos** explica desconto, débito e crédito em vez de chutar (`Relatorios::conciliacao`). `app/Servicos/Relatorios.php`, `RelatorioController.php`, `Pages/Relatorios/Recebimentos.jsx`, `DinheiroTest`.
+- **Celular:** a barra presa embaixo (Notas fiscais, Extrato) para acima do menu de navegação. `resources/scss/_layout.scss`.
+- Docs: `docs/00`, `03`, `05`, `07`, `12`, `13`, `docs/saas/04-multiplos-produtos.md` (lista do módulo).
+- Testes: 321 de 322 (falha só o `BackupDriveTest`, permissão de arquivo do Windows deste ambiente, já falhava antes); JavaScript 8 de 8; build ok. **Falta:** rodar `php artisan migrate` no PC e testar no navegador/celular (modalidade no PDV com e sem internet, tabela de modalidade, adicional "até").
+
 ## 25/11/2026
+
+### Docs: precificação (rascunho)
+
+- Novo `docs/saas/05-precificacao.md`: preços do mercado (sem implantação nem equipamento nos concorrentes), planos propostos (Essencial R$ 109, Intermediário R$ 299, Completo R$ 349; implantação de R$ 590, R$ 890 e R$ 1.490), adicionais, WhatsApp em pacotes pela conta de parceiro da Meta com excedente, custos estimados, viabilidade (18 clientes pagam o custo fixo, 43 pagam também a retirada), opções de implantação e o efeito delas no caixa, e os pontos para decidir. Contas na planilha `docs/saas/precificacao.xlsx` (cópia da versão online "Precificação do SaaS").
+- `docs/saas/02-decisoes.md` (em aberto) e `docs/README.md` (índice).
 
 ### Publicação retirada
 

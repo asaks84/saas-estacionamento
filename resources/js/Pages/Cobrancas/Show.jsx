@@ -32,10 +32,13 @@ function Grupo({ titulo, itens }) {
     )
 }
 
-export default function CobrancaShow({ cobranca, cliente, itens, boletos = [], inter = false, em_aberto: emAberto = 0, falta_cadastro: faltaCadastro = [], regras_sugerido: regrasSugerido = true, boleto_vencimento: boletoVencimento, pontualidade = null, sem_nota: semNota = 0 }) {
+export default function CobrancaShow({ cobranca, cliente, itens, boletos = [], inter = false, em_aberto: emAberto = 0, falta_cadastro: faltaCadastro = [], regras_sugerido: regrasSugerido = true, boleto_vencimento: boletoVencimento, pontualidade = null, sem_nota: semNota = 0, retencao = null }) {
     const pode = usePode()
     const [cancelar, setCancelar] = useState(false)
     const form = useForm({ motivo: '' })
+    const [refazer, setRefazer] = useState(false)
+    const formRefazer = useForm({})
+    const erroRefazer = Object.values(formRefazer.errors)[0]
 
     return (
         <div className="pagina">
@@ -54,6 +57,19 @@ export default function CobrancaShow({ cobranca, cliente, itens, boletos = [], i
                 <Link href={`/clientes/${cliente.id}`} className="ms-auto">Abrir cliente</Link>
             </div>
             {cobranca.situacao === 'cancelada' && <div className="alert alert-secondary">Cancelada: {cobranca.motivo_cancelamento}</div>}
+            {retencao && (
+                <div className="alert alert-warning d-flex flex-wrap align-items-center gap-2">
+                    <div className="me-auto">
+                        <strong>O Imposto Retido no Tomador mudou depois desta cobrança.</strong>
+                        <ul className="mb-0 small">
+                            {retencao.entrar.map((c, i) => <li key={`e${i}`}>Falta descontar: {c.descricao} (−{moeda(c.valor)})</li>)}
+                            {retencao.sair.map((c, i) => <li key={`s${i}`}>Nota cancelada, o desconto sai: {c.descricao} (+{moeda(c.valor)})</li>)}
+                        </ul>
+                        {!retencao.pode_refazer && <div className="small">Esta cobrança já tem pagamento: o acerto entra na próxima cobrança.</div>}
+                    </div>
+                    {retencao.pode_refazer && pode('contas_editar') && <button type="button" className="btn btn-warning" onClick={() => setRefazer(true)}>Refazer cobrança</button>}
+                </div>
+            )}
             <BoletoCobranca cobranca={cobranca} boletos={boletos} inter={inter} emAberto={emAberto} faltaCadastro={faltaCadastro} clienteId={cliente.id} regrasSugerido={regrasSugerido} vencimentoSugerido={boletoVencimento} />
             <div className="card">
                 <div className="table-responsive">
@@ -69,6 +85,12 @@ export default function CobrancaShow({ cobranca, cliente, itens, boletos = [], i
             </div>
             <p className="small text-muted mt-2">Os valores são os da emissão. A coluna "Agora" mostra como cada conta está hoje.</p>
 
+            <Janela aberta={refazer} titulo={`Refazer cobrança ${cobranca.numero}`} rotuloOk="Refazer cobrança" onFechar={() => setRefazer(false)}
+                onEnviar={() => formRefazer.post(`/cobrancas/${cobranca.id}/refazer`, { onSuccess: () => setRefazer(false) })} ocupado={formRefazer.processing}>
+                <p>Esta cobrança é cancelada{boletos.some((b) => b.ativo) ? ', o boleto é cancelado no Inter,' : ''} e sai uma nova com as mesmas contas, o mesmo vencimento e o Imposto Retido no Tomador certo.</p>
+                {inter && <p className="mb-0">Depois, gere o boleto novo na tela da cobrança nova e mande para o cliente.</p>}
+                {erroRefazer && <div className="alert alert-danger py-2 small mt-2 mb-0">{erroRefazer}</div>}
+            </Janela>
             <Janela aberta={cancelar} titulo={`Cancelar cobrança ${cobranca.numero}`} perigo rotuloOk="Cancelar cobrança" onFechar={() => setCancelar(false)}
                 onEnviar={() => form.post(`/cobrancas/${cobranca.id}/cancelar`, { onSuccess: () => setCancelar(false) })} ocupado={form.processing}>
                 <p>As contas continuam em aberto e podem entrar numa nova cobrança.</p>

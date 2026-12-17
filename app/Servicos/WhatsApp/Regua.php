@@ -13,6 +13,7 @@ use App\Support\Atividades;
 use App\Support\Telefone;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
@@ -149,8 +150,54 @@ class Regua
         if (! Telefone::celular($a->cliente?->celular)) {
             return 'Celular: '.mb_strtolower(Atualizacoes::problemaCelular($a->cliente?->celular) ?? 'inválido').'.';
         }
+        // lembrete e "vence hoje" dizem que ainda vai vencer: depois do vencimento a mensagem fica errada
+        if ($a->dias <= 0 && today()->gt($a->vencimento)) {
+            return 'Já passou do vencimento e esta mensagem diz que ainda vai vencer. O aviso de atraso sai no passo de atraso da régua.';
+        }
 
         return null;
+    }
+
+    /** o aviso é lembrete/"vence hoje" de cobrança em aberto que já venceu: cabe um aviso de atraso avulso */
+    public static function cabeAtraso(Aviso $a): bool
+    {
+        return $a->dias <= 0 && today()->gt($a->vencimento) && in_array($a->cobranca?->situacao, ['aberta', 'parcial'], true);
+    }
+
+    /**
+     * Aviso de atraso avulso (botão na tela de avisos), para não esperar o passo de atraso da régua. Usa o passo de
+     * atraso que já chegou (senão o primeiro), que então não sai de novo sozinho. Se esse passo ou um posterior já
+     * existe, devolve ele (é só reenviar). Devolve [aviso, motivo de não ter].
+     */
+    public static function novoAtraso(Cobranca $c): array
+    {
+        if (! in_array($c->situacao, ['aberta', 'parcial'], true)) {
+            return [null, 'A cobrança não está mais em aberto.'];
+        }
+        $hoje = today();
+        $venc = self::vencimento($c, Boleto::where('cobranca_id', $c->id)->whereIn('situacao', Boleto::ATIVAS)->orderBy('id')->first());
+        if ($hoje->lte($venc)) {
+            return [null, 'A cobrança ainda não venceu.'];
+        }
+        $atraso = collect(self::passos())->where('ativo', true)->pluck('dias')->filter(fn ($d) => $d > 0);
+        $dias = $atraso->filter(fn ($d) => $venc->copy()->addDays($d)->lte($hoje))->max() ?? $atraso->min() ?? (int) $venc->diffInDays($hoje);
+        $ja = Aviso::where('cobranca_id', $c->id)->where('dias', '>=', $dias)->where('situacao', '!=', 'cancelado')->orderByDesc('dias')->first();
+        if ($ja) {
+            return [$ja, null];
+        }
+        if (round(Boletos::valorEmAberto($c) - (float) $c->desconto, 2) <= 0) {
+            return [null, 'Não há valor em aberto nesta cobrança.'];
+        }
+        $cli = $c->cliente;
+        $modelo = Modelos::ultima((int) Modelos::doPasso($dias));
+        $a = Aviso::firstOrNew(['cobranca_id' => $c->id, 'dias' => $dias]); // pode existir cancelado (único por passo)
+        $a->fill([
+            'cliente_id' => $cli->id, 'previsto_para' => $hoje->toDateString(), 'vencimento' => $venc->toDateString(), 'situacao' => 'pendente',
+            'celular' => Telefone::celular($cli->celular), 'texto' => $modelo ? Modelos::texto($modelo, Modelos::valores($c, $venc), self::link($c)) : null,
+            'canal' => null, 'mensagem_id' => null, 'erro' => null, 'enviado_em' => null, 'enviado_por' => null,
+        ])->save();
+
+        return [$a, null];
     }
 
     /** cobranças resolvidas: os avisos pendentes delas são cancelados */
@@ -174,8 +221,27 @@ class Regua
         $a->update(['situacao' => 'enviado', 'canal' => 'manual', 'celular' => Telefone::celular($a->cliente->celular), 'enviado_em' => now(), 'enviado_por' => Auth::id(), 'erro' => null]);
     }
 
-    /** envio pela API oficial (modelo aprovado). $reenviar: manda de novo um aviso que já saiu. Devolve true se saiu. */
+    /**
+     * Envio pela API oficial (modelo aprovado). $reenviar: manda de novo um aviso que já saiu. Devolve true se saiu.
+     * Trava curta por aviso: o agendador e o botão "Enviar todos" (ou um clique duplo) não mandam o mesmo aviso
+     * duas vezes. Quem pega a trava relê o aviso; se o outro já mandou, a situação mudou e não sai de novo.
+     */
     public static function enviar(Aviso $a, ?WhatsAppCliente $api = null, bool $reenviar = false): bool
+    {
+        $trava = Cache::lock('whatsapp-aviso-'.$a->id, 120);
+        if (! $trava->get()) {
+            return false;
+        }
+        try {
+            $a->refresh();
+
+            return self::enviarAgora($a, $api, $reenviar);
+        } finally {
+            $trava->release();
+        }
+    }
+
+    private static function enviarAgora(Aviso $a, ?WhatsAppCliente $api, bool $reenviar): bool
     {
         if (! in_array($a->situacao, $reenviar ? ['pendente', 'falha', ...self::SAIU] : ['pendente', 'falha'], true)) {
             return false;

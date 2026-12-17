@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Boleto;
 use App\Models\Cliente;
+use App\Models\Cobranca;
 use App\Models\FormaPagamento;
 use App\Models\Nfse;
 use App\Models\OrdemServico;
@@ -97,6 +99,12 @@ class NfseTest extends TestCase
         return $this->actingAs($this->a->admin)->get('/notas-fiscais/conferir?cobrancas='.$cob->id);
     }
 
+    /** quem retém imposto tem a nota antes da cobrança: conferir pela aba Ordens de serviço (novembro) */
+    private function conferirOrdens(int $clienteId): TestResponse
+    {
+        return $this->actingAs($this->a->admin)->get('/notas-fiscais/conferir?clientes='.$clienteId.'&de=2026-11-01&ate=2026-11-30');
+    }
+
     private function nfseFalsa(string $chave = '35485002211222333000181000000000000126110000000001'): array
     {
         $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.$chave.'"><nNFSe>42</nNFSe></infNFSe></NFSe>';
@@ -161,6 +169,31 @@ class NfseTest extends TestCase
         $this->assertSame(1, Nfse::count());
     }
 
+    /** E0008: a hora da emissão sai com folga; na virada do mês, competência e alíquotas acompanham */
+    public function test_hora_da_emissao_com_folga_inclusive_na_virada_do_mes(): void
+    {
+        $this->configurar();
+        ConfigNfse::gravarAliquotas('2026-12', '3.50', '20.00');
+        $enviado = '';
+        Http::fake(function (Request $r) use (&$enviado) {
+            $enviado = gzdecode(base64_decode($r['dpsXmlGZipB64']));
+
+            return Http::response($this->nfseFalsa('3548500221122233300018100000000000012611000000000'.(Nfse::count() + 1)), 201);
+        });
+        foreach ([
+            ['2026-11-19 12:00:00', '2026-11-19T11:58:00-03:00', '2026-11', '17.62'],
+            ['2026-12-01 00:01:00', '2026-11-30T23:59:00-03:00', '2026-11', '17.62'],
+            ['2026-12-01 00:02:00', '2026-12-01T00:00:00-03:00', '2026-12', '20.00'],
+        ] as [$agora, $dhEmi, $mes, $tributos]) {
+            $this->travelTo(Carbon::parse($agora, 'America/Sao_Paulo'));
+            $this->emitir($this->servico(null))->assertJson(['situacao' => 'emitida']);
+            $this->assertStringContainsString('<dhEmi>'.$dhEmi.'</dhEmi>', $enviado);
+            $this->assertStringContainsString('<dCompet>'.substr($dhEmi, 0, 10).'</dCompet>', $enviado);
+            $this->assertStringContainsString('<pTotTribSN>'.$tributos.'</pTotTribSN>', $enviado);
+            $this->assertSame($mes, Nfse::orderByDesc('id')->first()->competencia);
+        }
+    }
+
     public function test_sem_aliquotas_do_mes_nao_emite(): void
     {
         $this->configurar();
@@ -196,7 +229,7 @@ class NfseTest extends TestCase
         // o padrão vem do cadastro do cliente
         $p->cliente->update(['nf_tomador' => true, 'nf_iss_retido' => true]);
         $p2 = Ordens::lancar(['tipo' => 'mensalidade', 'cliente_id' => $p->cliente_id, 'descricao' => 'Mensalidade', 'data' => '2026-11-06', 'vencimento' => '2026-11-06', 'valor' => 180]);
-        $this->conferirCobranca($p->cliente_id)->assertInertia(fn ($pg) => $pg->component('NotasFiscais/Conferir')->where('clientes.0.servicos.0.id', $p2->id)->where('clientes.0.retido', true)->where('clientes.0.pode_reter', true));
+        $this->conferirOrdens($p->cliente_id)->assertInertia(fn ($pg) => $pg->component('NotasFiscais/Conferir')->where('clientes.0.servicos.0.id', $p2->id)->where('clientes.0.retido', true)->where('clientes.0.pode_reter', true));
 
         // sem endereço completo no município: não deixa reter
         $p2->cliente->update(['cidade' => 'Campinas']);
@@ -281,7 +314,7 @@ class NfseTest extends TestCase
         // padrão do cadastro do cliente; cliente que não retém: só CST, sem retenção
         $p->cliente->update(['nf_tomador' => true, 'nf_retem_federal' => true]);
         $p2 = Ordens::lancar(['tipo' => 'estadia', 'cliente_id' => $p->cliente_id, 'descricao' => 'Estadia', 'data' => '2026-11-06', 'vencimento' => '2026-11-06', 'valor' => 20]);
-        $this->conferirCobranca($p->cliente_id)->assertInertia(fn ($pg) => $pg->where('clientes.0.servicos.0.id', $p2->id)->where('clientes.0.federal', true));
+        $this->conferirOrdens($p->cliente_id)->assertInertia(fn ($pg) => $pg->where('clientes.0.servicos.0.id', $p2->id)->where('clientes.0.federal', true));
         $this->emitir($p2)->assertJson(['situacao' => 'emitida']);
         $this->assertStringContainsString('<tpRetPisCofins>0</tpRetPisCofins></piscofins></tribFed>', $enviado);
     }
@@ -325,7 +358,7 @@ class NfseTest extends TestCase
         $adm->get('/notas-fiscais')->assertInertia(fn ($pg) => $pg->where('aba', 'cobrancas')->where('filtros.mes', '2026-11')->has('cobrancas', 1)
             ->where('cobrancas.0.id', $novembro->id)->where('cobrancas.0.qtd', 3)->where('cobrancas.0.valor', 120)->where('cobrancas.0.total', 110));
         $adm->get('/notas-fiscais?mes=2026-10')->assertInertia(fn ($pg) => $pg->has('cobrancas', 0));          // outubro foi levada
-        $adm->get('/notas-fiscais?mes=2026-12')->assertInertia(fn ($pg) => $pg->has('cobrancas', 1)->where('cobrancas.0.nome', 'Bruno'));
+        $adm->get('/notas-fiscais?mes=2026-12')->assertInertia(fn ($pg) => $pg->has('cobrancas', 1)->where('cobrancas.0.nome', 'BRUNO'));
 
         // conferir: os serviços sem nota da cobrança, saldo anterior incluído; cobrança de outra empresa ou nenhuma volta
         $adm->get('/notas-fiscais/conferir?cobrancas='.$novembro->id.'&mes=2026-11')->assertInertia(fn ($pg) => $pg->where('filtros.mes', '2026-11')
@@ -372,7 +405,7 @@ class NfseTest extends TestCase
 
         // padrão: o mês atual, um cliente por linha
         $adm->get('/notas-fiscais?aba=ordens')->assertInertia(fn ($pg) => $pg->where('filtros.de', '2026-11-01')->where('filtros.ate', '2026-11-30')->has('clientes', 2)
-            ->where('clientes.0.nome', 'Ana Empresa')->where('clientes.0.qtd', 2)->where('clientes.0.valor', 80)->where('clientes.0.primeira', '2026-11-03')->where('clientes.0.ultima', '2026-11-12')
+            ->where('clientes.0.nome', 'ANA EMPRESA')->where('clientes.0.qtd', 2)->where('clientes.0.valor', 80)->where('clientes.0.primeira', '2026-11-03')->where('clientes.0.ultima', '2026-11-12')
             ->where('clientes.1.id', $maria->cliente_id)->where('clientes.1.valor', 180));
         // período escolhido (e invertido, troca)
         $adm->get('/notas-fiscais?aba=ordens&de=2026-11-10&ate=2026-10-01')->assertInertia(fn ($pg) => $pg->where('filtros.de', '2026-10-01')->where('filtros.ate', '2026-11-10')
@@ -396,6 +429,71 @@ class NfseTest extends TestCase
         $adm->get('/notas-fiscais?aba=ordens')->assertInertia(fn ($pg) => $pg->has('clientes', 0));   // o que entrou em nota sai da lista
     }
 
+    /** DANFSe montado do XML guardado (a API de DANFSe do ADN foi suspensa pela NT 008 em 03/08/2026) */
+    public function test_danfse_sai_do_xml_da_nota(): void
+    {
+        $this->configurar();
+        $o = $this->servico();
+        $chave = '35485002211222333000181000000000000126110000000001';
+        Http::fake(function (Request $r) use ($chave) {
+            // NFS-e como o Sistema Nacional devolve: campos do infNFSe (nomes da NT 008) e a DPS enviada dentro
+            $dps = preg_replace('/^<\?xml[^>]*>\s*/', '', gzdecode(base64_decode($r['dpsXmlGZipB64'])));
+            $xml = '<NFSe xmlns="'.Dps::NS.'" versao="1.01"><infNFSe Id="NFS'.$chave.'"><xLocEmi>Santos</xLocEmi><xLocPrestacao>Santos</xLocPrestacao>'
+                .'<nNFSe>42</nNFSe><cLocIncid>3548500</cLocIncid><xLocIncid>Santos</xLocIncid><xTribNac>Estacionamento de veículos</xTribNac><ambGer>2</ambGer>'
+                .'<cStat>100</cStat><dhProc>2026-11-19T21:00:05-03:00</dhProc><emit><CNPJ>'.self::CNPJ.'</CNPJ><xNome>LOCAL ESTACIONAMENTO LTDA</xNome>'
+                .'<enderNac><xLgr>RUA A</xLgr><nro>1</nro><xBairro>CENTRO</xBairro><cMun>3548500</cMun><UF>SP</UF><CEP>11010000</CEP></enderNac></emit>'
+                .'<valores><vBC>180.00</vBC><pAliqAplic>2.01</pAliqAplic><vISSQN>3.62</vISSQN><vTotalRet>0.00</vTotalRet><vLiq>180.00</vLiq></valores>'
+                .$dps.'</infNFSe></NFSe>';
+
+            return Http::response(['chaveAcesso' => $chave, 'nfseXmlGZipB64' => base64_encode(gzencode($xml)), 'dataHoraProcessamento' => '2026-11-19T21:00:05-03:00'], 201);
+        });
+        $this->emitir($o)->assertJson(['situacao' => 'emitida']);
+        $n = Nfse::firstOrFail();
+
+        // nada de ADN: a página sai do XML guardado
+        Http::fake(fn () => throw new ConnectionException('não deveria chamar a Receita'));
+        $this->actingAs($this->a->admin)->get("/notas-fiscais/{$n->id}/pdf")->assertOk()->assertInertia(fn ($p) => $p->component('NotasFiscais/Danfse')
+            ->where('danfse.nfse.chave', $chave)->where('danfse.nfse.numero', '42')->where('danfse.nfse.emissao_nfse', '2026-11-19T21:00:05-03:00')
+            ->where('danfse.nfse.emitente', 'Prestador')->where('danfse.nfse.situacao', 'NFS-e Gerada')->where('danfse.nfse.finalidade', 'NFS-e regular')
+            ->where('danfse.sem_validade', true)->where('danfse.cancelada', false)
+            ->where('danfse.cabecalho.municipio', 'Santos / SP')->where('danfse.cabecalho.tipo_ambiente', 'Produção restrita')
+            ->where('danfse.prestador.nome', 'LOCAL ESTACIONAMENTO LTDA')->where('danfse.prestador.documento', '11.222.333/0001-81')
+            ->where('danfse.prestador.ibge_cep', '3548500 / 11.010-000')
+            ->where('danfse.tomador.nome', 'MARIA DA SILVA')->where('danfse.tomador.municipio', 'Santos / SP')->where('danfse.tomador.endereco', fn ($e) => mb_strtoupper($e) === 'RUA XV DE NOVEMBRO, 10, CENTRO')
+            ->where('danfse.destinatario', null)->where('danfse.intermediario', null)
+            ->where('danfse.servico.local', 'Santos / SP / BR')->where('danfse.servico.descricao_codigo', 'Estacionamento de veículos')
+            ->where('danfse.municipal.aliquota', 2.01)->where('danfse.municipal.issqn', 3.62)->where('danfse.municipal.incidencia', 'Santos / SP / BR')
+            ->where('danfse.total.servico', 180)->where('danfse.total.liquido_ibscbs', 180)->where('danfse.ibscbs.exclusoes', null)
+            ->where('danfse.tributos.simples', fn ($v) => $v > 0));
+
+        // nota cancelada sai com a marca d'água
+        $n->update(['situacao' => 'cancelada']);
+        $this->get("/notas-fiscais/{$n->id}/pdf")->assertInertia(fn ($p) => $p->where('danfse.cancelada', true));
+    }
+
+    public function test_aba_notas_filtra_por_periodo(): void
+    {
+        $nova = function (int $n, string $situacao, string $criado, ?string $emitida) {
+            $x = Nfse::create(['ambiente' => 'producao', 'serie' => '7', 'numero_dps' => $n, 'id_dps' => 'DPS'.$n, 'valor' => 10, 'descricao' => 'X',
+                'xml_dps' => '<x/>', 'situacao' => $situacao, 'emitida_em' => $emitida, 'competencia' => '2026-11']);
+            Nfse::whereKey($x->id)->update(['criado_em' => $criado]);
+
+            return $x->id;
+        };
+        $a = $nova(1, 'emitida', '2026-11-09 23:59:50', '2026-11-10 00:00:00');   // vale a da emissão
+        $b = $nova(2, 'rejeitada', '2026-11-12 23:59:59', null);                  // sem emissão: a da tentativa
+        $c = $nova(3, 'emitida', '2026-11-13 00:00:00', '2026-11-13 00:00:00');
+        $ids = fn (string $q) => collect($this->actingAs($this->a->admin)->get('/notas-fiscais?aba=notas'.$q)->assertOk()->viewData('page')['props']['notas']['data'])->pluck('id')->all();
+
+        $this->assertSame([$c, $b, $a], $ids(''));                                       // em branco: todas
+        $this->assertSame([$b, $a], $ids('&de=2026-11-10&ate=2026-11-12'));              // inclusive nas pontas
+        $this->assertSame([$b, $a], $ids('&de=2026-11-12&ate=2026-11-10'));              // invertido, troca
+        $this->assertSame([$c, $b], $ids('&de=2026-11-11'));
+        $this->assertSame([$a], $ids('&ate=2026-11-11'));
+        $this->assertSame([$c, $b, $a], $ids('&de=2026-02-31&ate=abc'));                 // inválida: ignora
+        $this->assertSame([], $ids('&de=2026-12-01'));
+    }
+
     public function test_cadastro_do_cliente_guarda_as_opcoes_de_nota(): void
     {
         $c = Cliente::create(['nome' => 'Cliente Novo', 'documento' => '11444777000161', 'dia_vencimento' => 10]);
@@ -411,6 +509,49 @@ class NfseTest extends TestCase
         $this->actingAs($this->a->admin)->put("/clientes/{$c->id}", $dados)->assertSessionHas('sucesso');
         $this->assertTrue($c->fresh()->nf_tomador);
         $this->actingAs($this->a->admin)->get("/clientes/{$c->id}/editar")->assertInertia(fn ($pg) => $pg->where('cliente.nf_tomador', true));
+    }
+
+    public function test_nome_fantasia_e_dados_de_nota_diferentes_do_cadastro(): void
+    {
+        $c = Cliente::create(['nome' => 'j silva comercio ltda', 'documento' => '11444777000161', 'dia_vencimento' => 10, 'bairro' => 'gonzaga']);
+        $this->assertSame(['J SILVA COMERCIO LTDA', 'GONZAGA'], [$c->nome, $c->bairro]);   // nome e endereço sempre em maiúsculas, venha de onde vier
+        $dados = ['nome' => 'J Silva Comercio Ltda', 'documento' => '11.444.777/0001-61', 'dia_vencimento' => 10, 'nome_fantasia' => 'Padaria Pão Quente'];
+        $adm = $this->actingAs($this->a->admin);
+        // "mesmo do cadastro" desmarcado pede CPF/CNPJ válido e nome
+        $adm->put("/clientes/{$c->id}", $dados + ['nf_tomador' => true, 'nf_outro' => true, 'nf_documento' => '111.111.111-11', 'nf_nome' => ''])
+            ->assertSessionHasErrors(['nf_documento', 'nf_nome']);
+        $adm->put("/clientes/{$c->id}", $dados + ['nf_tomador' => true, 'nf_iss_retido' => true, 'nf_outro' => true, 'nf_documento' => '529.982.247-25', 'nf_nome' => 'João Filho'])
+            ->assertSessionHas('sucesso');
+        $c->refresh();
+        $this->assertSame(['PADARIA PÃO QUENTE', '52998224725', 'JOÃO FILHO', false], [$c->nome_fantasia, $c->nf_documento, $c->nf_nome, $c->nf_iss_retido]);   // outro tomador: sem ISS retido
+        $adm->get("/clientes/{$c->id}/editar")->assertInertia(fn ($pg) => $pg->where('cliente.nf_documento', '529.982.247-25')->where('cliente.nome_fantasia', 'PADARIA PÃO QUENTE'));
+
+        // o nome fantasia entra nas buscas
+        $adm->get('/clientes?q=quente')->assertInertia(fn ($pg) => $pg->has('clientes.data', 1)->where('clientes.data.0.nome_fantasia', 'PADARIA PÃO QUENTE'));
+        $this->assertSame($c->id, $adm->getJson('/busca/clientes?q=padaria')->json('0.id'));
+
+        // a nota sai no outro nome, sem o endereço do cliente; a nota continua sendo do cliente
+        $this->configurar();
+        $o = Ordens::lancar(['tipo' => 'mensalidade', 'cliente_id' => $c->id, 'descricao' => 'Mensalidade', 'data' => '2026-11-05', 'vencimento' => '2026-11-05', 'competencia' => '2026-11', 'valor' => 180]);
+        $this->conferirCobranca($c->id)->assertInertia(fn ($pg) => $pg->where('clientes.0.nf_documento', '529.982.247-25')->where('clientes.0.nf_nome', 'JOÃO FILHO')
+            ->where('clientes.0.identificar', true)->where('clientes.0.retido', false));
+        $enviado = null;
+        Http::fake(function (Request $r) use (&$enviado) {
+            $enviado = gzdecode(base64_decode($r['dpsXmlGZipB64']));
+
+            return Http::response($this->nfseFalsa(), 201);
+        });
+        $this->emitir($o, ['identificar' => true, 'avulso_documento' => '529.982.247-25', 'avulso_nome' => 'JOÃO FILHO'])->assertJson(['situacao' => 'emitida']);
+        $this->assertStringContainsString('<toma><CPF>52998224725</CPF><xNome>JOÃO FILHO</xNome></toma>', $enviado);
+        $n = Nfse::first();
+        $this->assertSame([$c->id, '52998224725', 'JOÃO FILHO'], [$n->cliente_id, $n->tomador_documento, $n->tomador_nome]);
+        $adm->get('/notas-fiscais?aba=notas')->assertInertia(fn ($pg) => $pg->where('notas.data.0.tomador', 'JOÃO FILHO')->where('notas.data.0.cliente', 'J SILVA COMERCIO LTDA'));
+
+        // marcar "mesmo do cadastro" apaga os outros dados; CPF não tem nome fantasia
+        $adm->put("/clientes/{$c->id}", $dados + ['nf_tomador' => true, 'nf_outro' => false, 'nf_documento' => '529.982.247-25', 'nf_nome' => 'X'])->assertSessionHas('sucesso');
+        $this->assertSame([null, null], [$c->fresh()->nf_documento, $c->fresh()->nf_nome]);
+        $adm->put("/clientes/{$c->id}", ['documento' => '529.982.247-25'] + $dados)->assertSessionHas('sucesso');
+        $this->assertNull($c->fresh()->nome_fantasia);
     }
 
     /**
@@ -455,12 +596,17 @@ class NfseTest extends TestCase
         $this->assertSame($real, $caminhos($dps['xml']));
         $this->assertStringContainsString('<tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>2</tpRetISSQN><pAliq>2.01</pAliq></tribMun>', $dps['xml']);
 
-        // NT 009 (testes sempre; produção a partir de 01/12/2026): finNFSe depois do tpEmit e xDescServ no fim do cServ
+        // a produção (endereços 1.01) continua no leiaute antigo, antes e depois de 07/12 (E1235 com finNFSe em 16/12/2026)
+        foreach (['2026-12-01', '2026-12-07', '2026-12-16'] as $dia) {
+            $this->assertSame($real, $caminhos($montar('producao', $dia)['xml']), $dia);
+        }
+
+        // NT 009 (só na produção restrita): finNFSe depois do tpEmit e xDescServ no fim do cServ
         $nt009 = $real;
         array_splice($nt009, array_search('DPS/infDPS/cLocEmi', $nt009), 0, ['DPS/infDPS/finNFSe']);
         $nt009 = array_values(array_diff($nt009, ['DPS/infDPS/serv/cServ/xDescServ']));
         array_splice($nt009, array_search('DPS/infDPS/serv/cServ/cNBS', $nt009) + 1, 0, ['DPS/infDPS/serv/cServ/xDescServ']);
-        foreach ([['restrita', '2026-11-24'], ['producao', '2026-12-01']] as [$amb, $dia]) {
+        foreach ([['restrita', '2026-11-24'], ['restrita', '2026-12-16']] as [$amb, $dia]) {
             $x = $montar($amb, $dia)['xml'];
             $this->assertSame($nt009, $caminhos($x), "$amb $dia");
             $this->assertStringContainsString('<tpEmit>1</tpEmit><finNFSe>0</finNFSe><cLocEmi>', $x);
@@ -615,5 +761,146 @@ class NfseTest extends TestCase
         // operador sem a permissão não vê nada
         $this->actingAs($this->a->operador)->get('/notas-fiscais')->assertForbidden();
         $this->actingAs($this->a->admin)->get('/configuracoes/nfse')->assertInertia(fn ($pg) => $pg->component('Configuracoes/Nfse')->where('certificado.validade', Carbon::createFromTimestamp(openssl_x509_parse($this->cert)['validTo_time_t'], config('app.timezone'))->format('d/m/Y')));
+    }
+
+    /** cliente com CNPJ em Santos que retém ISS, com uma mensalidade de R$ 180 em aberto (vence 25/11) */
+    private function clienteQueRetem(): OrdemServico
+    {
+        $c = Cliente::create(['nome' => 'Padaria Pão Quente', 'documento' => '11444777000161', 'cidade' => 'Santos', 'cep' => '11010000', 'logradouro' => 'Rua XV de Novembro',
+            'numero' => '10', 'bairro' => 'Centro', 'dia_vencimento' => 25, 'nf_tomador' => true, 'nf_iss_retido' => true]);
+
+        return Ordens::lancar(['tipo' => 'mensalidade', 'cliente_id' => $c->id, 'descricao' => 'Mensalidade Diurno', 'data' => '2026-11-05', 'vencimento' => '2026-11-25', 'competencia' => '2026-11', 'valor' => 180]);
+    }
+
+    /** Sistema Nacional simulado: cada nota com uma chave nova (nº 42, 43...); cancelamento aceito */
+    private function simularSefin(): void
+    {
+        $k = 0;
+        Http::fake(function (Request $r) use (&$k) {
+            return str_ends_with($r->url(), '/eventos') ? Http::response(['eventoXmlGZipB64' => 'x'], 201)
+                : Http::response($this->nfseFalsa('3548500221122233300018100000000000012611000000000'.++$k), 201);
+        });
+    }
+
+    private function cancelarNota(Nfse $n): void
+    {
+        $this->actingAs($this->a->admin)->post("/notas-fiscais/{$n->id}/cancelar", ['motivo' => 'Nota emitida com valor errado', 'codigo' => 1])->assertSessionHas('sucesso');
+    }
+
+    /** quem retém imposto: a cobrança só sai depois da nota, já com o imposto retido descontado */
+    public function test_imposto_retido_vira_credito_e_a_cobranca_sai_depois_da_nota(): void
+    {
+        $this->configurar();
+        $o = $this->clienteQueRetem();
+        $c = $o->cliente;
+
+        // sem a nota: a cobrança é recusada e a emissão em lote mostra o cliente desmarcado
+        try {
+            Cobrancas::emitir($c, '2026-11');
+            $this->fail('Emitiu a cobrança sem a nota.');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->assertStringContainsString('tem Imposto Retido no Tomador na nota fiscal: emita a nota antes da cobrança', collect($e->errors())->flatten()->first());
+        }
+        $linha = Cobrancas::previa('2026-11')->firstWhere('cliente_id', $c->id);
+        $this->assertSame([1, false], [$linha['falta_nota'], $linha['marcar']]);
+
+        // nota com ISS retido (180 x 2,01% = 3,62): crédito na conta do cliente
+        $this->simularSefin();
+        $this->emitir($o, ['retido' => true])->assertJson(['situacao' => 'emitida', 'retencao' => 3.62, 'refazer' => []]);
+        $n = Nfse::first();
+        $credito = OrdemServico::where('retencao_nfse_id', $n->id)->first();
+        $this->assertSame(['credito', '3.62', 'aberta', 'Imposto Retido no Tomador · NFS-e 42 (teste)'], [$credito->tipo, $credito->valor, $credito->situacao, $credito->descricao]);
+        $this->assertSame(0, Cobrancas::previa('2026-11')->firstWhere('cliente_id', $c->id)['falta_nota']);
+
+        // agora a cobrança sai, com o desconto
+        $cob = Cobrancas::emitir($c, '2026-11');
+        $this->assertSame('176.38', $cob->total);
+        $this->assertSame($cob->id, $credito->fresh()->cobranca_id);
+
+        // nota cancelada: o crédito é cancelado e a cobrança pede para ser refeita
+        $b = Boleto::create(['cobranca_id' => $cob->id, 'cliente_id' => $c->id, 'seu_numero' => 'X-1', 'valor' => 176.38, 'vencimento' => '2026-11-25', 'situacao' => 'a_receber']);
+        $this->cancelarNota($n);
+        $this->assertSame('cancelada', $credito->fresh()->situacao);
+        $this->assertSame(0, OrdemServico::where('tipo', 'debito')->count());
+        $this->actingAs($this->a->admin)->get("/cobrancas/{$cob->id}")->assertInertia(fn ($pg) => $pg->where('retencao.entrar', [])->where('retencao.sair.0.valor', 3.62)->where('retencao.pode_refazer', true));
+        // sem a nota nova não refaz, e o boleto fica como está
+        $this->actingAs($this->a->admin)->post("/cobrancas/{$cob->id}/refazer")->assertSessionHasErrors('cobranca');
+        $this->assertSame(['a_receber', 'aberta'], [$b->fresh()->situacao, $cob->fresh()->situacao]);
+
+        // nota nova (correta): o crédito novo entra, o cancelado sai
+        $this->emitir($o, ['retido' => true])->assertJson(['situacao' => 'emitida', 'refazer' => [['id' => $cob->id, 'pode' => true]]]);
+        $this->actingAs($this->a->admin)->post("/cobrancas/{$cob->id}/refazer")->assertSessionHas('sucesso');
+        $nova = Cobranca::where('situacao', 'aberta')->sole();
+        $this->assertSame(['176.38', '2026-11-25'], [$nova->total, $nova->vencimento->toDateString()]);
+        $this->assertSame(['cancelada', 'cancelado'], [$cob->fresh()->situacao, $b->fresh()->situacao]);
+        $this->assertSame(1, $nova->itens()->where('tipo', 'credito')->count());
+        // não refaz duas vezes
+        $this->actingAs($this->a->admin)->post("/cobrancas/{$nova->id}/refazer")->assertSessionHasErrors('cobranca');
+    }
+
+    /** nota emitida depois da cobrança (com boleto): a cobrança é refeita, o boleto cancelado e o novo fica para gerar */
+    public function test_nota_depois_da_cobranca_refaz_a_cobranca_e_cancela_o_boleto(): void
+    {
+        $this->configurar();
+        $o = $this->clienteQueRetem();
+        $c = $o->cliente;
+        $c->update(['nf_iss_retido' => false]);   // cobrança emitida antes de marcar a retenção no cadastro
+        $cob = Cobrancas::emitir($c, '2026-11');
+        $cob->update(['desconto' => 10, 'desconto_motivo' => 'Negociado']);
+        $b = Boleto::create(['cobranca_id' => $cob->id, 'cliente_id' => $c->id, 'seu_numero' => 'X-1', 'valor' => 170, 'vencimento' => '2026-11-25', 'situacao' => 'a_receber']);
+
+        $this->simularSefin();
+        $this->emitir($o, ['retido' => true])->assertJson(['situacao' => 'emitida', 'retencao' => 3.62, 'refazer' => [['id' => $cob->id, 'numero' => $cob->numero, 'pode' => true]]]);
+        $this->actingAs($this->a->admin)->get("/cobrancas/{$cob->id}")->assertInertia(fn ($pg) => $pg->where('retencao.entrar.0.valor', 3.62)->where('retencao.pode_refazer', true));
+        $this->actingAs($this->a->operador)->post("/cobrancas/{$cob->id}/refazer")->assertForbidden();
+
+        $this->actingAs($this->a->admin)->post("/cobrancas/{$cob->id}/refazer")->assertSessionHas('sucesso');
+        $this->assertSame('cancelado', $b->fresh()->situacao);
+        $this->assertSame('cancelada', $cob->fresh()->situacao);
+        $nova = Cobranca::where('situacao', 'aberta')->sole();
+        $this->assertSame(['176.38', '2026-11-25', '10.00'], [$nova->total, $nova->vencimento->toDateString(), $nova->desconto]);
+        $this->assertSame(0, Boleto::where('cobranca_id', $nova->id)->count());   // o boleto novo quem gera é a pessoa
+        $this->assertSame($nova->id, OrdemServico::where('tipo', 'credito')->value('cobranca_id'));
+        $this->assertSame($nova->id, $o->fresh()->cobranca_id);
+    }
+
+    /** com pagamento na cobrança não dá para refazer: o crédito entra na próxima; nota cancelada depois do desconto usado vira débito */
+    public function test_desconto_ja_usado_e_nota_cancelada_vira_debito(): void
+    {
+        $this->configurar();
+        $p = $this->servico('11444777000161');   // mensalidade já paga
+        $this->simularSefin();
+        $this->emitir($p, ['retido' => true])->assertJson(['situacao' => 'emitida', 'retencao' => 3.62]);
+        $credito = OrdemServico::where('tipo', 'credito')->sole();
+        $credito->update(['situacao' => 'paga', 'pago_em' => now()]);   // usado num pagamento
+
+        $this->cancelarNota(Nfse::first());
+        $this->assertSame('paga', $credito->fresh()->situacao);   // dinheiro não se desfaz
+        $debito = OrdemServico::where('tipo', 'debito')->sole();
+        $this->assertSame(['3.62', 'aberta', Nfse::first()->id], [$debito->valor, $debito->situacao, $debito->retencao_nfse_id]);
+
+        // nota sem retenção: nada na conta
+        $p2 = $this->servico();
+        $this->emitir($p2)->assertJson(['situacao' => 'emitida'])->assertJsonMissing(['retencao' => 3.62]);
+        $this->assertSame(1, OrdemServico::where('tipo', 'credito')->count());
+    }
+
+    /** Resultado: o Imposto Retido no Tomador abate a receita numa linha própria (não é desconto dado nem "outras receitas") */
+    public function test_resultado_mostra_o_imposto_retido_no_tomador(): void
+    {
+        $this->configurar();
+        $o = $this->clienteQueRetem();
+        $this->simularSefin();
+        $this->emitir($o, ['retido' => true])->assertJson(['situacao' => 'emitida', 'retencao' => 3.62]);
+        $linha = fn (array $r, string $id) => collect($r['receitas'])->firstWhere('id', $id)['valor'] ?? null;
+
+        $ref = \App\Servicos\Resultado::mes('2026-11');
+        $this->assertSame([-3.62, null, 176.38], [$linha($ref, 'retido_tomador'), $linha($ref, 'descontos'), $ref['total_receitas']]);
+
+        // caixa: o cliente paga R$ 176,38 e o crédito é usado no pagamento
+        \App\Servicos\Baixa::receber($o->cliente, ['ordens' => [$o->id], 'valor' => 176.38, 'forma_pagamento_id' => FormaPagamento::where('tipo', 'pix')->value('id')]);
+        $caixa = \App\Servicos\Resultado::mes('2026-11', 'caixa');
+        $this->assertSame([-3.62, null, 176.38], [$linha($caixa, 'retido_tomador'), $linha($caixa, 'descontos'), $caixa['total_receitas']]);
+        $this->assertSame(0.0, (float) collect($caixa['receitas'])->filter(fn ($l) => str_contains($l['nome'], 'Outras'))->sum('valor'));
     }
 }

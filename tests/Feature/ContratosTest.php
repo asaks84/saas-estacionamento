@@ -60,6 +60,84 @@ class ContratosTest extends TestCase
         ])->assertSessionHasErrors('valor');
     }
 
+    /** auditoria de 08/12/2026, achado 3: encerrar e cadastrar de novo mais barato é um reajuste para baixo */
+    public function test_recadastro_mais_barato_exige_permissao_de_mudar_o_valor(): void
+    {
+        $a = $this->criarEmpresa('a');
+        $x = $this->criarCliente($a);
+        $c = $this->contrato($a, $x);   // R$ 200
+        $nova = fn (float $valor) => ['periodo' => 'Diurno', 'valor' => $valor, 'inicio' => now()->toDateString(), 'unidade_id' => $a->unidade->id];
+        $op = $this->actingAs($a->operador);
+        $op->post("/mensalidades/{$c->id}/encerrar", ['data' => now()->subDay()->toDateString(), 'motivo' => 'Teste'])->assertSessionHasNoErrors();
+
+        // mesmo veículo, mais barato: barrado
+        $op->post("/veiculos/{$x->veiculo->id}/mensalidade", $nova(150))->assertSessionHasErrors('valor');
+        // outro veículo do mesmo cliente, mais barato: barrado também
+        $outro = app(EmpresaAtual::class)->como($a->empresa->id, fn () => \App\Models\Veiculo::create(['cliente_id' => $x->cliente->id, 'tipo_veiculo_id' => $a->tipo->id, 'placa' => 'XYZ9A88']));
+        $op->post("/veiculos/{$outro->id}/mensalidade", $nova(150))->assertSessionHasErrors('valor');
+        app(EmpresaAtual::class)->definir($a->empresa->id);
+        $this->assertSame(1, MensalidadeContrato::count());
+
+        // mesmo valor ou maior: livre
+        $op->post("/veiculos/{$x->veiculo->id}/mensalidade", $nova(200))->assertSessionHasNoErrors();
+        $this->assertSame(2, MensalidadeContrato::count());
+
+        // com a permissão, passa mais barato
+        $a->niveis->gerente->forceFill(['permissoes' => ['mensalidade_valor']])->save();
+        $this->actingAs($a->gerente->fresh())->post("/veiculos/{$outro->id}/mensalidade", $nova(150))->assertSessionHasNoErrors();
+        $this->assertSame(3, MensalidadeContrato::count());
+    }
+
+    /** revisão de 08/12/2026: motivo "Reajuste" digitado à mão e encerramento de hoje não escapam */
+    public function test_recadastro_mais_barato_sem_atalhos(): void
+    {
+        $a = $this->criarEmpresa('a');
+        $nova = ['periodo' => 'Diurno', 'valor' => 150, 'inicio' => now()->toDateString(), 'unidade_id' => $a->unidade->id];
+        $op = $this->actingAs($a->operador);
+        $carro = fn (object $x, string $placa) => app(EmpresaAtual::class)->como($a->empresa->id,
+            fn () => \App\Models\Veiculo::create(['cliente_id' => $x->cliente->id, 'tipo_veiculo_id' => $a->tipo->id, 'placa' => $placa]));
+
+        // motivo "Reajuste" escrito no encerramento comum
+        $x = $this->criarCliente($a);
+        $c = $this->contrato($a, $x);
+        $op->post("/mensalidades/{$c->id}/encerrar", ['data' => now()->subDay()->toDateString(), 'motivo' => 'Reajuste'])->assertSessionHasNoErrors();
+        $op->post("/veiculos/{$x->veiculo->id}/mensalidade", $nova)->assertSessionHasErrors('valor');
+
+        // encerrada hoje (e agendada para depois), mais barata em outro carro do mesmo cliente
+        foreach ([now(), now()->addWeek()] as $i => $fim) {
+            $y = $this->criarCliente($a, 'CLIENTE '.$i, 'DDD4E5'.$i);
+            $cy = $this->contrato($a, $y);
+            $op->post("/mensalidades/{$cy->id}/encerrar", ['data' => $fim->toDateString(), 'motivo' => 'Teste'])->assertSessionHasNoErrors();
+            $op->post('/veiculos/'.$carro($y, 'EEE5F6'.$i)->id.'/mensalidade', $nova)->assertSessionHasErrors('valor');
+        }
+
+        // reajuste de verdade (com a nova versão) não conta: segundo carro mais barato passa
+        $z = $this->criarCliente($a, 'REAJUSTADO', 'FFF6G77');
+        $cz = $this->contrato($a, $z, now()->subYear()->toDateString());
+        $this->actingAs($a->admin)->post("/mensalidades/{$cz->id}/reajustar", ['valor' => 250, 'a_partir' => now()->subDays(5)->toDateString()])->assertSessionHasNoErrors();
+        $this->actingAs($a->operador)->post('/veiculos/'.$carro($z, 'GGG7H88')->id.'/mensalidade', $nova)->assertSessionHasNoErrors();
+    }
+
+    public function test_recadastro_fora_do_prazo_ou_cliente_novo_e_livre(): void
+    {
+        $a = $this->criarEmpresa('a');
+        $x = $this->criarCliente($a);
+        $nova = ['periodo' => 'Diurno', 'valor' => 90, 'inicio' => now()->toDateString(), 'unidade_id' => $a->unidade->id];
+        // encerrada há mais de 60 dias (o padrão): livre
+        $c = $this->contrato($a, $x, now()->subYear()->toDateString());
+        app(EmpresaAtual::class)->como($a->empresa->id, fn () => $c->update(['fim' => now()->subDays(61)->toDateString(), 'motivo_fim' => 'Saiu']));
+        $this->actingAs($a->operador)->post("/veiculos/{$x->veiculo->id}/mensalidade", $nova)->assertSessionHasNoErrors();
+        // cliente sem mensalidade anterior: livre
+        $y = $this->criarCliente($a, 'BELTRANO', 'BBB2C33');
+        $this->actingAs($a->operador)->post("/veiculos/{$y->veiculo->id}/mensalidade", $nova)->assertSessionHasNoErrors();
+        // prazo 0 na empresa: não confere
+        $z = $this->criarCliente($a, 'CICLANO', 'CCC3D44');
+        $cz = $this->contrato($a, $z);
+        $this->actingAs($a->operador)->post("/mensalidades/{$cz->id}/encerrar", ['data' => now()->subDay()->toDateString(), 'motivo' => 'Teste']);
+        $a->empresa->update(['configuracoes' => ['mensalidade_recadastro_dias' => 0]]);
+        $this->actingAs($a->operador)->post("/veiculos/{$z->veiculo->id}/mensalidade", $nova)->assertSessionHasNoErrors();
+    }
+
     public function test_encerramento_agendado_e_desfazer(): void
     {
         $a = $this->criarEmpresa('a');

@@ -20,15 +20,17 @@ function linhasDe(c) {
     const mens = c.itens.filter((i) => i.tipo === 'mensalidade')
     const lav = c.itens.filter((i) => i.tipo === 'servico')
     const est = c.itens.filter((i) => i.tipo === 'estadia')
-    return { mens, lav, est, total: mens.length + lav.length + (est.length ? 1 : 0) }
+    // contrato de serviço e qualquer outro tipo: nada do total pode ficar sem linha na via
+    const outros = c.itens.filter((i) => !['mensalidade', 'servico', 'estadia', 'credito', 'debito'].includes(i.tipo))
+    return { mens, lav, est, outros, total: mens.length + lav.length + outros.length + (est.length ? 1 : 0) }
 }
 
 function Via({ c, empresa }) {
-    const { mens, lav, est } = linhasDe(c)
+    const { mens, lav, est, outros } = linhasDe(c)
     const soma = (l) => l.reduce((s, i) => s + i.valor, 0)
     const creditos = -soma(c.itens.filter((i) => i.tipo === 'credito'))
     const debitos = soma(c.itens.filter((i) => i.tipo === 'debito'))
-    const subtotal = soma(mens) + soma(lav) + soma(est)
+    const subtotal = soma(mens) + soma(lav) + soma(est) + soma(outros)
     const temAnterior = c.itens.some((i) => i.grupo === 'saldo_anterior')
     const marca = (i) => (i.grupo === 'saldo_anterior' ? <span className="via-ast">*</span> : null)
     const veiculo = (i) => [i.placa, i.veiculo].filter(Boolean).join(' - ')
@@ -67,6 +69,17 @@ function Via({ c, empresa }) {
                         <table className="via-tab"><tbody>
                             {lav.map((i) => (
                                 <tr key={i.numero}><td className="via-data">{fData(i.data)}</td><td>{veiculo(i)}</td><td className="via-meio">{i.descricao}{marca(i)}</td><td className="via-num">{moeda(i.valor)}</td></tr>
+                            ))}
+                        </tbody></table>
+                    </>
+                )}
+
+                {outros.length > 0 && (
+                    <>
+                        <p className="via-secao">Outros serviços</p>
+                        <table className="via-tab"><tbody>
+                            {outros.map((i) => (
+                                <tr key={i.numero}><td className="via-data">{fData(i.data)}</td><td className="via-meio">{[i.descricao, veiculo(i)].filter(Boolean).join(' · ')}{marca(i)}</td><td className="via-num">{moeda(i.valor)}</td></tr>
                             ))}
                         </tbody></table>
                     </>

@@ -52,11 +52,11 @@ class UsuariosNiveisTest extends TestCase
     public function test_sempre_sobra_um_usuario_com_acesso_total(): void
     {
         $a = $this->criarEmpresa('a');
-        // gerente com permissão de usuários tenta rebaixar o único administrador
+        // gerente com a chave usuarios gravada (só o acesso total tem): nem entra na tela
         $a->niveis->gerente->forceFill(['permissoes' => ['usuarios']])->save();
         $this->actingAs($a->gerente->fresh())->put("/usuarios/{$a->admin->id}", [
             'nome' => 'Admin', 'login' => 'a-admin', 'nivel_id' => $a->niveis->operador->id, 'ativo' => true,
-        ])->assertSessionHasErrors('nivel_id');
+        ])->assertForbidden();
         $this->assertSame($a->niveis->admin->id, $a->admin->fresh()->nivel_id);
     }
 

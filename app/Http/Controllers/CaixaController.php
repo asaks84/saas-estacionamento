@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Caixa;
 use App\Models\CaixaMovimento;
 use App\Models\ContaFinanceira;
+use App\Modulos\Modulos;
 use App\Servicos\Pdv\Caixas;
 use App\Support\Formato;
 use Carbon\Carbon;
@@ -30,7 +31,7 @@ class CaixaController extends Controller
         return Inertia::render('Resultado/Caixas', [
             'mes' => $mes,
             'caixas' => $caixas->map(fn (Caixa $c) => [
-                'id' => $c->id, 'situacao' => $c->situacao, 'aberto_em' => $c->aberto_em->format('Y-m-d H:i'), 'fechado_em' => $c->fechado_em?->format('Y-m-d H:i'),
+                'id' => $c->id, 'modalidade' => Modulos::modoPdv($c->modalidade_id)['nome'] ?? null, 'situacao' => $c->situacao, 'aberto_em' => $c->aberto_em->format('Y-m-d H:i'), 'fechado_em' => $c->fechado_em?->format('Y-m-d H:i'),
                 'aberto_por' => $c->abertoPor?->nome, 'fechado_por' => $c->fechadoPor?->nome, 'troco_inicial' => (float) $c->troco_inicial,
                 'total_recebido' => $c->situacao === 'fechado' ? (float) ($c->resumo['total_recebido'] ?? 0) : null,
                 'esperado' => $c->dinheiro_esperado !== null ? (float) $c->dinheiro_esperado : null,

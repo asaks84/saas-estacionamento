@@ -4,6 +4,7 @@ namespace App\Servicos;
 
 use App\Models\Cliente;
 use App\Models\Cobranca;
+use App\Models\Empresa;
 use App\Models\MensalidadeContrato;
 use App\Models\MensalidadePausa;
 use App\Models\OrdemServico;
@@ -54,6 +55,7 @@ class Contratos
         if (self::atual($veiculo)) {
             self::erro('valor', 'Este veículo já tem uma mensalidade ativa.');
         }
+        self::conferirRecadastro($veiculo, (float) $d['valor']);
         $c = MensalidadeContrato::create([
             'unidade_id' => $d['unidade_id'],
             'cliente_id' => $veiculo->cliente_id,
@@ -66,6 +68,34 @@ class Contratos
         Atividades::registrar('mensalidade_criada', $veiculo->rotulo().': '.$c->periodo.', '.Formato::moeda($c->valor).' desde '.Carbon::parse($c->inicio)->format('d/m/Y'));
 
         return $c;
+    }
+
+    /**
+     * Encerrar e cadastrar de novo mais barato tem o mesmo efeito de um reajuste para baixo: exige a permissão
+     * mensalidade_valor quando o mesmo veículo ou o mesmo cliente teve mensalidade encerrada nos últimos
+     * N dias (Empresa: mensalidade_recadastro_dias) com valor maior que o novo, contando encerramento de hoje
+     * ou agendado. Término por reajuste não conta. Mensalista novo continua livre.
+     * Sem usuário logado (comandos e importação) não confere.
+     */
+    private static function conferirRecadastro(Veiculo $veiculo, float $valor): void
+    {
+        $usuario = Auth::user();
+        if (! $usuario || $usuario->pode('mensalidade_valor')) {
+            return;
+        }
+        $dias = (int) Empresa::atual()->config('mensalidade_recadastro_dias');
+        if ($dias <= 0) {
+            return;
+        }
+        $anterior = MensalidadeContrato::where(fn ($q) => $q->where('veiculo_id', $veiculo->id)->orWhere('cliente_id', $veiculo->cliente_id))
+            ->whereNotNull('fim')->where('fim', '>=', now()->subDays($dias)->toDateString())   // inclui hoje e data futura
+            // reajuste não conta: reconhecido pela nova versão (anterior_id), não pelo motivo, que é texto livre
+            ->whereNotIn('id', MensalidadeContrato::whereNotNull('anterior_id')->select('anterior_id'))
+            ->where('valor', '>', round($valor, 2))->orderByDesc('valor')->first();
+        if ($anterior) {
+            self::erro('valor', 'Este cliente teve mensalidade de '.Formato::moeda($anterior->valor).' encerrada em '.$anterior->fim->format('d/m/Y')
+                .'. Uma nova com valor menor precisa de quem pode mudar o valor da mensalidade.');
+        }
     }
 
     /** Reajuste: o contrato atual termina na véspera e uma nova versão começa na data. */

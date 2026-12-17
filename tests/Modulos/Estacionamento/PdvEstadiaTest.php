@@ -178,7 +178,7 @@ class PdvEstadiaTest extends TestCase
         // operador não cancela; gerente sem a permissão também não; com a permissão, sim
         $this->pdv()->postJson("/api/pdv/estadias/{$e->id}/cancelar", ['motivo' => 'engano', 'pin' => '4831'])->assertStatus(422)->assertJsonValidationErrors('pin');
         $this->pdv()->postJson("/api/pdv/estadias/{$e->id}/cancelar", ['motivo' => 'engano', 'pin' => '5072'])->assertStatus(422);
-        $this->a->niveis->gerente->update(['permissoes' => ['configuracoes', 'desconto', 'pdv_gerente']]);
+        $this->a->niveis->gerente->update(['permissoes' => ['convenios', 'desconto', 'pdv_gerente']]);
         $this->pdv()->postJson("/api/pdv/estadias/{$e->id}/cancelar", ['motivo' => 'engano', 'pin' => '5072'])->assertOk();
         $this->assertSame('cancelada', $e->fresh()->situacao);
         $this->assertSame($this->a->gerente->id, $e->fresh()->cancelada_por);

@@ -34,7 +34,10 @@ function Acoes({ acao, tipos, formas, onFechar }) {
     useEffect(() => {
         if (!acao) return
         form.clearErrors()
-        if (acao.tipo === 'corrigir') form.setData({ placa: l.placa === 'Sem placa' ? '' : l.placa, modelo: l.modelo || '', tipo_veiculo_id: l.tipo_id || '' })
+        if (acao.tipo === 'corrigir') {
+            form.setData({ placa: (l.tipo === 'estadia' ? l.so_placa : (l.placa === 'Sem placa' ? '' : l.placa)) || '', modelo: l.modelo || '', tipo_veiculo_id: l.tipo_id || '',
+                ...(l.identificador ? { identificador: l.identificador } : {}) })
+        }
         else if (acao.tipo === 'encerrar') form.setData({ saida: agoraTexto(), como: 'sem_receber', conta_cliente_id: '', motivo: '' })
         else if (acao.tipo === 'receber') form.setData({ forma_pagamento_id: (formas.find((f) => f.tipo === 'pix') || formas[0])?.id ?? '', parcelas: 1 })
         else form.setData({ motivo: '' })
@@ -49,7 +52,8 @@ function Acoes({ acao, tipos, formas, onFechar }) {
     const janelas = {
         corrigir: [`Corrigir · ${l.placa}`, 'Salvar correção', () => enviar(`${base}/corrigir`), (
             <>
-                {l.placa !== 'Sem placa' && <Campo rotulo="Placa" value={d.placa || ''} onChange={(e) => form.setData('placa', mPlaca(e.target.value))} erro={form.errors.placa} />}
+                {l.identificador && <Campo rotulo="Identificador (tag do valet)" value={d.identificador || ''} maxLength={10} onChange={(e) => form.setData('identificador', e.target.value.toUpperCase().replace(/\s/g, ''))} erro={form.errors.identificador} />}
+                {(l.tipo === 'estadia' ? !!l.so_placa : l.placa !== 'Sem placa') && <Campo rotulo="Placa" value={d.placa || ''} onChange={(e) => form.setData('placa', mPlaca(e.target.value))} erro={form.errors.placa} />}
                 <Campo rotulo="Modelo" value={d.modelo || ''} onChange={(e) => form.setData('modelo', e.target.value)} erro={form.errors.modelo} maxLength={40} />
                 {l.tipo === 'estadia' && (
                     <Campo as="select" rotulo="Tamanho" value={d.tipo_veiculo_id || ''} onChange={(e) => form.setData('tipo_veiculo_id', e.target.value)} erro={form.errors.tipo_veiculo_id}
@@ -73,8 +77,25 @@ function Acoes({ acao, tipos, formas, onFechar }) {
                 <div className="mb-3">
                     <div className="small fw-semibold mb-1">E a cobrança?</div>
                     <div className="form-check"><input className="form-check-input" type="radio" id="enc-sem" checked={d.como === 'sem_receber'} onChange={() => form.setData('como', 'sem_receber')} /><label className="form-check-label" htmlFor="enc-sem">Encerrar sem receber <span className="text-muted small">(o valor fica registrado para conferência)</span></label></div>
+                    <div className="form-check"><input className="form-check-input" type="radio" id="enc-pago" checked={d.como === 'pago'} onChange={() => form.setData({ ...d, como: 'pago', forma_pagamento_id: d.forma_pagamento_id || ((formas.find((f) => f.tipo === 'pix') || formas[0])?.id ?? ''), parcelas: 1 })} /><label className="form-check-label" htmlFor="enc-pago">Já pagou <span className="text-muted small">(dá baixa do valor até a hora da saída)</span></label></div>
                     <div className="form-check"><input className="form-check-input" type="radio" id="enc-conta" checked={d.como === 'conta'} onChange={() => form.setData('como', 'conta')} /><label className="form-check-label" htmlFor="enc-conta">Lançar na conta de um cliente</label></div>
                 </div>
+                {d.como === 'pago' && (
+                    <div className="row g-2">
+                        <div className="col-8">
+                            <Campo as="select" rotulo="Forma de pagamento" value={d.forma_pagamento_id || ''} onChange={(e) => form.setData('forma_pagamento_id', e.target.value)} erro={form.errors.forma_pagamento_id}>
+                                {formas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+                            </Campo>
+                        </div>
+                        {forma?.parcelas_max > 1 && (
+                            <div className="col-4">
+                                <Campo as="select" rotulo="Parcelas" value={d.parcelas} onChange={(e) => form.setData('parcelas', e.target.value)}>
+                                    {Array.from({ length: forma.parcelas_max }, (_, i) => <option key={i} value={i + 1}>{i + 1}x</option>)}
+                                </Campo>
+                            </div>
+                        )}
+                    </div>
+                )}
                 {d.como === 'conta' && <ContaDe cliente={contaDe} erro={form.errors.conta_cliente_id} onEscolher={(c) => { setContaDe(c); form.setData('conta_cliente_id', c.id) }} />}
                 {motivo()}
             </>

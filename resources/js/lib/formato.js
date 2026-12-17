@@ -27,6 +27,12 @@ export function dataHora(valor) {
     return d ? `${data(d)} ${doisDigitos(d.getHours())}:${doisDigitos(d.getMinutes())}` : ''
 }
 
+/** "2026-11-19T21:00:05-03:00" → 19/11/2026 21:00:05, na hora escrita no texto (documento fiscal: sem fuso do navegador) */
+export function dataHoraDoTexto(valor) {
+    const m = String(valor || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}:\d{2}))?/)
+    return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` ${m[4]}` : ''}` : ''
+}
+
 /** Segunda, 9 nov 2026 */
 export function dataExtensa(valor = new Date()) {
     const d = paraData(valor)

@@ -3,7 +3,6 @@
 namespace App\Servicos\Pdv;
 
 use App\Models\Aparelho;
-use App\Models\Caixa;
 use App\Models\Concerns\EmpresaScope;
 use App\Models\PdvAcao;
 use App\Models\Usuario;
@@ -41,7 +40,7 @@ class SemInternet
             ->map(fn (Usuario $u) => ['id' => $u->id, 'nome' => $u->nome, 'pin_desde' => $u->pin_definido_em ? Carbon::parse($u->pin_definido_em)->toIso8601String() : null,
                 'gerente' => $u->pode('pdv_gerente'), 'nivel' => $u->nivel?->nome, 'dica' => Pins::dica($u)])->values();
 
-        $caixa = Caixa::where('situacao', 'aberto')->orderBy('id')->first();
+        $caixa = Caixas::aberto();
 
         return [
             'gerado_em' => now()->toIso8601String(),

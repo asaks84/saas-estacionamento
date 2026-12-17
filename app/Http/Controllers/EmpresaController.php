@@ -31,6 +31,7 @@ class EmpresaController extends Controller
                 'periodos' => $empresa->config('periodos'),
                 'pausa_taxa_tipo' => $empresa->config('pausa_taxa_tipo'),
                 'pausa_taxa_valor' => (float) $empresa->config('pausa_taxa_valor'),
+                'mensalidade_recadastro_dias' => (int) $empresa->config('mensalidade_recadastro_dias'),
             ],
             'cobranca_instrucoes' => $empresa->config('cobranca_instrucoes'),
             'privacidade' => ['endereco' => (string) $empresa->config('privacidade_endereco'), 'contato' => (string) $empresa->config('privacidade_contato')],
@@ -69,12 +70,15 @@ class EmpresaController extends Controller
             'periodos.*' => ['required', 'string', 'max:30', 'distinct'],
             'pausa_taxa_tipo' => ['required', 'in:valor,pct'],
             'pausa_taxa_valor' => ['required', 'numeric', 'min:0', 'max:99999'],
+            'mensalidade_recadastro_dias' => ['required', 'integer', 'between:0,365'],
         ], ['periodos.*.distinct' => 'Há períodos repetidos.']);
+        $d['mensalidade_recadastro_dias'] = (int) $d['mensalidade_recadastro_dias'];
         $empresa = $this->empresa();
         $d['periodos'] = array_values(array_map('trim', $d['periodos']));
         $empresa->configuracoes = array_merge($empresa->configuracoes ?? [], $d);
         $empresa->save();
-        Atividades::registrar('empresa_config_alterada', 'vencimento dia '.$d['dia_vencimento_padrao'].'; períodos: '.implode(', ', $d['periodos']));
+        Atividades::registrar('empresa_config_alterada', 'vencimento dia '.$d['dia_vencimento_padrao'].'; períodos: '.implode(', ', $d['periodos'])
+            .'; recadastro mais barato: '.$d['mensalidade_recadastro_dias'].' dias');
 
         return back()->with('sucesso', 'Padrões de mensalidade salvos.');
     }

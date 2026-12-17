@@ -7,8 +7,10 @@ import { data as fData, moeda } from '../../lib/formato'
 
 export default function GerarCobrancas({ mes, linhas, inter }) {
     const { data, setData, post, processing, errors } = useForm({ mes, clientes: linhas.filter((l) => l.marcar).map((l) => l.cliente_id), boleto: !!inter, regras: true })
-    const possiveis = linhas.filter((l) => !l.ja_emitida)
+    const possiveis = linhas.filter((l) => !l.ja_emitida && !l.falta_nota)
+    const faltaNota = linhas.filter((l) => !l.ja_emitida && l.falta_nota).length
     const total = useMemo(() => linhas.filter((l) => data.clientes.includes(l.cliente_id)).reduce((s, l) => s + l.total, 0), [data.clientes, linhas])
+    const comBoleto = inter ? linhas.filter((l) => l.com_boleto && data.clientes.includes(l.cliente_id)).length : 0
     const marcar = (id) => setData('clientes', data.clientes.includes(id) ? data.clientes.filter((x) => x !== id) : [...data.clientes, id])
 
     return (
@@ -19,6 +21,7 @@ export default function GerarCobrancas({ mes, linhas, inter }) {
                 <div className="col text-muted small pt-sm-3">{linhas.length} cliente(s) com contas em aberto · marcados: <strong>{data.clientes.length}</strong>, {moeda(total)}</div>
             </div>
             <div className="alert aviso-neutro small">Gere as mensalidades do mês antes, para que entrem na cobrança. <Link href={`/mensalidades/gerar?mes=${mes}`}>Gerar mensalidades de {competencia(mes)}</Link></div>
+            {faltaNota > 0 && <div className="alert alert-warning small">{faltaNota} cliente(s) com Imposto Retido no Tomador: emita a nota antes, para o valor retido ser descontado da cobrança. <Link href="/notas-fiscais?aba=ordens">Emitir notas pelas ordens de serviço</Link></div>}
             {errors.clientes && <div className="alert alert-danger">{errors.clientes}</div>}
             <form onSubmit={(e) => { e.preventDefault(); post('/cobrancas/gerar') }}>
                 <div className="card">
@@ -34,14 +37,16 @@ export default function GerarCobrancas({ mes, linhas, inter }) {
                                 {linhas.length === 0 && <tr><td colSpan="5" className="text-center text-muted py-4">Nenhum cliente com contas em aberto.</td></tr>}
                                 {linhas.map((l) => (
                                     <tr key={l.cliente_id} className={l.ja_emitida ? 'text-muted' : undefined}>
-                                        <td>{!l.ja_emitida && <input type="checkbox" className="form-check-input" aria-label={`Emitir para ${l.cliente}`} checked={data.clientes.includes(l.cliente_id)} onChange={() => marcar(l.cliente_id)} />}</td>
+                                        <td>{!l.ja_emitida && !l.falta_nota && <input type="checkbox" className="form-check-input" aria-label={`Emitir para ${l.cliente}`} checked={data.clientes.includes(l.cliente_id)} onChange={() => marcar(l.cliente_id)} />}</td>
                                         <td>
                                             {l.cliente}
                                             <div className="d-flex flex-wrap gap-1 mt-1">
                                                 {l.ja_emitida && <span className="selo selo-ok">Já emitida</span>}
+                                                {!l.ja_emitida && l.falta_nota > 0 && <span className="selo selo-aviso" title="Imposto Retido no Tomador: a nota sai antes da cobrança">Emitir a nota antes ({l.falta_nota} serviço(s))</span>}
                                                 {!l.mensalidade_do_mes && <span className="selo">Sem mensalidade do mês</span>}
                                                 {l.saldo_anterior && <span className="selo selo-aviso">Com saldo anterior</span>}
-                                                {data.boleto && data.regras && l.boleto_sem_regras && <span className="selo" title="Tem a primeira mensalidade ou uma proporcional">Boleto sem regras</span>}
+                                                {data.boleto && l.com_boleto && !l.ja_emitida && <span className="selo selo-marca">Com boleto</span>}
+                                                {data.boleto && data.regras && l.com_boleto && !l.ja_emitida && l.boleto_sem_regras && <span className="selo" title="Tem a primeira mensalidade ou uma proporcional">Boleto sem regras</span>}
                                             </div>
                                         </td>
                                         <td className="d-none d-md-table-cell">{l.itens}</td>
@@ -54,13 +59,13 @@ export default function GerarCobrancas({ mes, linhas, inter }) {
                     </div>
                 </div>
                 <div className="d-flex flex-wrap justify-content-end align-items-center gap-3 mt-3">
-                    {inter && (
+                    {comBoleto > 0 && (
                         <div className="form-check mb-0">
                             <input className="form-check-input" type="checkbox" id="gerar-boleto" checked={data.boleto} onChange={(e) => setData('boleto', e.target.checked)} />
-                            <label className="form-check-label" htmlFor="gerar-boleto">Gerar boleto com Pix (Banco Inter)</label>
+                            <label className="form-check-label" htmlFor="gerar-boleto">Gerar boleto de {comBoleto} cliente(s) com a opção ativada na ficha (saem nos minutos seguintes)</label>
                         </div>
                     )}
-                    {inter && data.boleto && (
+                    {comBoleto > 0 && data.boleto && (
                         <div className="form-check mb-0" title="Quem tem a primeira mensalidade ou uma proporcional sai sempre sem as regras">
                             <input className="form-check-input" type="checkbox" id="gerar-regras" checked={data.regras} onChange={(e) => setData('regras', e.target.checked)} />
                             <label className="form-check-label" htmlFor="gerar-regras">Aplicar as regras do boleto</label>

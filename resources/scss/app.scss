@@ -127,6 +127,8 @@ body { -webkit-font-smoothing: antialiased; }
 
 .form-control, .form-select { background-color: var(--l-input); }
 .form-control:focus, .form-select:focus { background-color: var(--l-surface); }
+// botão colado ao campo: mesma borda do campo (espessura e cor, também no escuro e desabilitado)
+.input-group > .btn { border: var(--bs-border-width) solid $input-border-color; }
 .form-floating > label { color: var(--l-mudo); }
 .form-check-input:checked { background-color: var(--l-marca); border-color: var(--l-marca); }
 

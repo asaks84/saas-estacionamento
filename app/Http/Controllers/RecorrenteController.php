@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\DespesaRecorrente;
 use App\Models\Fornecedor;
+use App\Models\Funcionario;
 use App\Servicos\Despesas;
 use App\Servicos\PlanoContas;
 use App\Support\Atividades;
@@ -21,13 +22,15 @@ class RecorrenteController extends Controller
     public function index(): Response
     {
         return Inertia::render('Pagar/Recorrentes', [
-            'recorrentes' => DespesaRecorrente::with(['fornecedor:id,nome', 'conta:id,codigo,nome'])->orderByDesc('ativa')->orderBy('dia_vencimento')->get()->map(fn ($r) => [
+            'recorrentes' => DespesaRecorrente::with(['fornecedor:id,nome', 'funcionario:id,nome', 'conta:id,codigo,nome'])->orderByDesc('ativa')->orderBy('dia_vencimento')->get()->map(fn ($r) => [
                 'id' => $r->id, 'descricao' => $r->descricao, 'fornecedor_id' => $r->fornecedor_id, 'fornecedor' => $r->fornecedor?->nome,
+                'funcionario_id' => $r->funcionario_id, 'funcionario' => $r->funcionario?->nome,
                 'conta_id' => $r->conta_id, 'conta' => $r->conta?->codigo.' '.$r->conta?->nome, 'valor' => (float) $r->valor,
                 'dia_vencimento' => $r->dia_vencimento, 'inicio' => $r->inicio->format('Y-m'), 'fim' => $r->fim?->format('Y-m'), 'ativa' => $r->ativa,
             ]),
-            'contas' => PlanoContas::lancaveis()->map(fn ($c) => ['id' => $c['id'], 'rotulo' => $c['codigo'].' '.$c['nome']]),
+            'contas' => DespesaController::contas(),
             'fornecedores' => Fornecedor::where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'conta_padrao_id']),
+            'funcionarios' => Funcionario::orderByDesc('ativo')->orderBy('nome')->get(['id', 'nome', 'ativo']),
         ]);
     }
 
@@ -36,6 +39,7 @@ class RecorrenteController extends Controller
         $d = $request->validate([
             'descricao' => ['required', 'string', 'max:120'],
             'fornecedor_id' => ['nullable', 'integer'],
+            'funcionario_id' => ['nullable', 'integer'],
             'conta_id' => ['required', 'integer'],
             'valor' => ['required', 'numeric', 'gt:0', 'max:9999999'],
             'dia_vencimento' => ['required', 'integer', 'min:1', 'max:31'],
@@ -49,6 +53,7 @@ class RecorrenteController extends Controller
         if (! empty($d['fornecedor_id']) && ! Fornecedor::find($d['fornecedor_id'])) {
             throw ValidationException::withMessages(['fornecedor_id' => 'Fornecedor não encontrado.']);
         }
+        $d['funcionario_id'] = Despesas::funcionarioDaConta($d['funcionario_id'] ?? null, (int) $d['conta_id']);
         $d['inicio'] = Carbon::createFromFormat('Y-m', $d['inicio'])->startOfMonth();
         $d['fim'] = ! empty($d['fim']) ? Carbon::createFromFormat('Y-m', $d['fim'])->startOfMonth() : null;
 

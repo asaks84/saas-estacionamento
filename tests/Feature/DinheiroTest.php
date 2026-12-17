@@ -16,6 +16,7 @@ use App\Servicos\Cobrancas;
 use App\Servicos\FormasPagamento;
 use App\Servicos\Mensalidades;
 use App\Servicos\Ordens;
+use App\Servicos\Relatorios;
 use App\Support\EmpresaAtual;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -208,6 +209,30 @@ class DinheiroTest extends TestCase
         Baixa::receber($this->x->cliente, ['ordens' => [$m2->id], 'valor' => 100, 'forma_pagamento_id' => $this->pix(), 'falta' => 'debito']);
         $this->assertSame(50.0, Baixa::totalAberto($this->x->cliente));
         $this->assertSame(1, OrdemServico::abertas()->where('tipo', 'debito')->count());
+    }
+
+    public function test_conciliacao_explica_desconto_debito_e_credito(): void
+    {
+        Carbon::setTestNow('2026-11-26 10:00');
+        // pagou 21 de uma mensalidade de 90, 69 de desconto (ex.: ajuste de data) -- nao vira credito
+        $m = $this->ordem('mensalidade', 90);
+        Baixa::receber($this->x->cliente, ['ordens' => [$m->id], 'valor' => 21, 'forma_pagamento_id' => $this->pix(), 'falta' => 'desconto', 'motivo' => 'Ajuste de data']);
+        $c = Relatorios::conciliacao('2026-11-01', '2026-11-30');
+        $this->assertSame([69.0, 0.0, 0.0], [$c['desconto'], $c['debito'], $c['credito']]);
+        // a mensalidade entra cheia (90) em "pelo que foi pago"; o desconto explica a diferenca para os 21 recebidos
+        $cat = collect(Relatorios::porCategoria('2026-11-01', '2026-11-30'))->firstWhere('tipo', 'mensalidade');
+        $this->assertSame(90.0, $cat['total']);
+
+        // outro cliente pagou a mais: sobra vira credito (recebido maior que as contas)
+        $y = $this->criarCliente($this->a, 'BELTRANO', 'BBB2C33');
+        $m2 = Ordens::lancar(['tipo' => 'mensalidade', 'cliente_id' => $y->cliente->id, 'valor' => 100, 'descricao' => 'Mensalidade', 'data' => '2026-11-05', 'vencimento' => '2026-11-05']);
+        Baixa::receber($y->cliente, ['ordens' => [$m2->id], 'valor' => 130, 'forma_pagamento_id' => $this->pix(), 'sobra' => 'credito']);
+        // outro cliente pagou a menos: a falta vira divida (debito)
+        $z = $this->criarCliente($this->a, 'CICRANO', 'CCC3D44');
+        $m3 = Ordens::lancar(['tipo' => 'mensalidade', 'cliente_id' => $z->cliente->id, 'valor' => 100, 'descricao' => 'Mensalidade', 'data' => '2026-11-06', 'vencimento' => '2026-11-06']);
+        Baixa::receber($z->cliente, ['ordens' => [$m3->id], 'valor' => 80, 'forma_pagamento_id' => $this->pix(), 'falta' => 'debito']);
+        $c = Relatorios::conciliacao('2026-11-01', '2026-11-30');
+        $this->assertSame([69.0, 20.0, 30.0], [$c['desconto'], $c['debito'], $c['credito']]);
     }
 
     public function test_sobra_como_estadia_feita_na_hora(): void

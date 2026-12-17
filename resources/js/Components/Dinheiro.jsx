@@ -7,7 +7,7 @@ export function quando(v) {
 
 // Rótulos e selos do dinheiro (ordens, cobranças, pagamentos), iguais em todas as telas.
 
-export const TIPOS_ORDEM = { mensalidade: 'Mensalidade', servico: 'Lavagem/serviço', estadia: 'Estadia', debito: 'Débito', credito: 'Crédito' }
+export const TIPOS_ORDEM = { mensalidade: 'Mensalidade', servico: 'Lavagem/serviço', estadia: 'Estadia', contrato: 'Contrato de serviço', debito: 'Débito', credito: 'Crédito' }
 
 /** "2026-11" → "11/2026" */
 export function competencia(c) {

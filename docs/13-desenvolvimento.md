@@ -20,7 +20,7 @@ Como o código da etapa 1 em diante está montado e as regras que cada tela nova
 ```
 app/
   Models/                 Empresa, Unidade, Nivel, Usuario, LogAtividade, Cliente, Veiculo, MensalidadeContrato, MensalidadePausa,
-                          TipoVeiculo, Servico, ServicoPreco, CadastroPendente, PagadorVinculado,
+                          TipoVeiculo, ContratoServico (+ valores), Servico, ServicoPreco, CadastroPendente, PagadorVinculado,
                           OrdemServico, Cobranca (+ itens), Pagamento (+ itens), Ajuste, FormaPagamento, ContaFinanceira, ExtratoLancamento
   Models/Concerns/        PertenceAEmpresa (filtro por empresa) e EmpresaScope
   Http/Controllers/       uma classe por tela (Usuario, Nivel, Empresa, Unidade, Atividade, Auth/Login)
@@ -33,8 +33,8 @@ app/
                           PlanoContas (modelo, árvore, códigos), Despesas (contas a pagar: lançar, pagar, desfazer, cancelar, fixas), Folha (recibos de salário, diárias), LeitorDocumento (boleto, guias e recibos pelo texto, OCR ou código de barras), Resultado (resultado do mês e fluxo de caixa, só leitura), Relatorios (contas em aberto por cliente, recebido por categoria, total baixado: Início, Contas em aberto e Relatórios usam daqui), Cartoes (fatura de cartão: leitura do OFX/CSV, classificação, regras, cartão pessoal),
                           Inter/ (InterCliente: API do Banco Inter com certificado e token; Boletos: emitir, consultar, baixa, cancelar, regras, Inter ligado)
   Modulos/                módulos por ramo (docs/saas/04-multiplos-produtos.md): Modulo (base), Modulos (lista e pontos de extensão),
-                          Estacionamento/ (Estadias, Tarifador, Tarifas, Patio, Convenios, EtapasLavagem, Vendas; modelos, controladores,
-                          rotas.php, rotas-api.php, permissoes.php)
+                          Estacionamento/ (Estadias, Tarifador, Tarifas, Patio, Convenios, EtapasLavagem, Vendas; modelos (com Modalidade), controladores,
+                          rotas.php, rotas-api.php, permissoes.php, migrations/)
   Support/                EmpresaAtual, Atividades (registro), Senha, Legado (banco atual), Placa, Documento (CPF/CNPJ), Formato, Csv
   Auth/UsuarioProvider    busca o usuário do login sem o filtro de empresa
   Console/Commands/       erp:instalar, legado:importar, legado:comparar, backup:banco, pagar:gerar-fixas
@@ -68,9 +68,10 @@ routes/console.php        agendamentos (backup diário, contas fixas, Inter, Wha
 4. **Registrar** ações sensíveis com `Atividades::registrar('acao', 'detalhe')`.
 5. **Item de menu** em `resources/js/lib/menu.js` (ou no `menu.js` do módulo), com a mesma permissão da rota (o menu só esconde; quem bloqueia é o servidor).
 6. **Textos em português**, datas e valores sempre por `lib/formato.js` (`data()`, `dataHora()`, `mesAno()`, `moeda()`), nunca por `toLocaleString`. Campos de data com `CampoData` e de valor com `CampoValor` (nunca o campo de data do navegador).
-9. **Preço e tarifa** sempre pelos serviços `Precos`, `Tarifas` e `Tarifador` (nunca recalcular na tela ou no controlador).
-7. **Colunas de data** do ERP se chamam `criado_em` e `atualizado_em` (base `App\Models\Modelo`).
-8. **Teste** para cada regra nova; para dinheiro, obrigatório.
+7. **Preço e tarifa** sempre pelos serviços `Precos`, `Tarifas` e `Tarifador` (nunca recalcular na tela ou no controlador).
+8. **Colunas de data** do ERP se chamam `criado_em` e `atualizado_em` (base `App\Models\Modelo`).
+9. **Teste** para cada regra nova; para dinheiro, obrigatório.
+10. **Nada de `id`/classe começando com `ad-`, `ads`, `banner` ou `anuncio`**: bloqueadores de anúncio (uBlock e afins) escondem esses elementos sozinhos. Ex.: o campo do valor do adicional se chamava `ad-1` e sumia no navegador do Cauê (28/11/2026); use `servico-extra-…`, `valor-extra-…`.
 
 ## Empresa atual
 
@@ -88,7 +89,7 @@ routes/console.php        agendamentos (backup diário, contas fixas, Inter, Wha
 ## Testes
 
 - Rodam num banco MySQL separado, `erp_teste` (e `erp_teste_legado` para a importação). Criar os dois vazios no phpMyAdmin uma vez.
-- `php artisan test` roda todos. Hoje: 307 testes, mais os do JavaScript (`npm run test:js`: tarifador e PIN do celular contra o PHP, e os formatos de `lib/formato.js`) (Banco Inter com a API simulada, isolamento entre empresas, rotas, login, permissões, usuários e níveis, clientes, veículos, mensalidades, cadastro público, configurações, tarifador com as tabelas do Local, dinheiro: geração, primeira cobrança, baixa, estorno, cobranças, extrato; estadias, convênios e vendas; importação e comparação).
+- `php artisan test` roda todos. Hoje: 383 testes, mais os do JavaScript (`npm run test:js`: tarifador e PIN do celular contra o PHP, e os formatos de `lib/formato.js`) (Banco Inter com a API simulada, isolamento entre empresas, rotas, login, permissões, usuários e níveis, clientes, veículos, mensalidades, cadastro público, configurações, tarifador com as tabelas do Local, dinheiro: geração, primeira cobrança, baixa, estorno, cobranças, extrato; estadias, convênios e vendas; importação e comparação).
 - Regra de dinheiro nova: escrever o teste com casos reais antes de ligar na tela.
 
 ## Comandos

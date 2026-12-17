@@ -61,20 +61,57 @@ function Simulador({ regras }) {
     )
 }
 
-export default function TarifaForm({ tarifa, versao_de, tipos, unidades }) {
+// medida da opção de uma modalidade: horas (duracao_min), noites ou sem limite
+const medidaDe = (p) => (p.noites ? 'noites' : p.duracao_min ? 'horas' : 'sem')
+
+function OpcoesModalidade({ pacotes, err, mudar, tirar, setPacotes }) {
+    return (
+        <>
+            <h3 className="fs-6 fw-semibold mt-2">Opções (preço fechado)</h3>
+            <p className="small text-muted">Cada opção aparece como botão no PDV. O preço vale mesmo saindo antes; passando do limite, o excedente é cobrado pela tabela da Estadia do mesmo tipo de veículo.
+                Noites contam pela data: entrou dia 26 e saiu dia 29 = 3 noites, em qualquer horário.</p>
+            {err('pacotes') && <div className="text-danger small mb-2">{err('pacotes')}</div>}
+            {pacotes.map((p, i) => (
+                <div className="row g-2 align-items-start border-bottom mb-3" key={i}>
+                    <div className="col-12 col-sm-4"><Campo rotulo="Nome no PDV" placeholder="7 noites" value={p.nome} erro={err(`pacotes.${i}.nome`)} maxLength={40} onChange={(e) => mudar(i, 'nome', e.target.value)} /></div>
+                    <div className="col-6 col-sm-3">
+                        <Campo as="select" rotulo="Limite" value={p.medida} onChange={(e) => {
+                            const m = e.target.value
+                            setPacotes(pacotes.map((x, j) => (j === i ? { ...x, medida: m, duracao_min: m === 'horas' ? (x.duracao_min || 180) : '', noites: m === 'noites' ? (x.noites || 1) : '' } : x)))
+                        }}>
+                            <option value="noites">Noites</option>
+                            <option value="horas">Horas</option>
+                            <option value="sem">Sem limite</option>
+                        </Campo>
+                    </div>
+                    <div className="col-6 col-sm-2">
+                        {p.medida === 'horas' && <CampoMinutos rotulo="Minutos" min="1" value={p.duracao_min ?? ''} erro={err(`pacotes.${i}.duracao_min`)} onChange={(v) => mudar(i, 'duracao_min', v)} />}
+                        {p.medida === 'noites' && <Campo rotulo="Noites" type="number" min="1" max="365" value={p.noites ?? ''} erro={err(`pacotes.${i}.noites`)} onChange={(e) => mudar(i, 'noites', e.target.value)} />}
+                    </div>
+                    <div className="col-9 col-sm-2"><CampoValor rotulo="Preço" value={p.valor} erro={err(`pacotes.${i}.valor`)} onChange={(v) => mudar(i, 'valor', v)} /></div>
+                    <div className="col-3 col-sm-1 pt-2"><button type="button" className="btn btn-sm btn-outline-secondary" aria-label="Tirar opção" onClick={() => tirar(i)}><Icone nome="lixeira" tamanho={16} /></button></div>
+                </div>
+            ))}
+            <button type="button" className="btn btn-sm btn-outline-secondary mb-3" onClick={() => setPacotes([...pacotes, { id: null, nome: '', medida: 'noites', noites: 1, duracao_min: '', valor: '', hora_inicio: '', hora_fim: '' }])}>+ Opção</button>
+        </>
+    )
+}
+
+export default function TarifaForm({ tarifa, versao_de, tipos, unidades, modalidades = [], voltar = '/configuracoes/tarifas' }) {
     const editando = !!tarifa?.id
     const [excluir, setExcluir] = useState(false)
     const [imediato, setImediato] = useState(false)
     const inicioSugerido = tarifa?.vigencia_inicio || hoje()
-    const { data, setData, post, put, processing, errors } = useForm({
+    const { data, setData, post, put, processing, errors, transform } = useForm({
         anterior_id: tarifa?.anterior_id || null,
-        nome: tarifa?.nome || '', unidade_id: tarifa?.unidade_id || '',
+        nome: tarifa?.nome || '', unidade_id: tarifa?.unidade_id || '', modalidade_id: tarifa?.modalidade_id || '',
         tolerancia_min: tarifa?.tolerancia_min ?? 0, fracao_min: tarifa?.fracao_min ?? 0, restante: tarifa?.restante || 'faixas',
         vigencia_inicio: tarifa?.vigencia_inicio || hoje(), vigencia_fim: tarifa?.vigencia_fim || '',
         tipos: tarifa?.tipos || [],
         faixas: tarifa?.faixas?.map((f) => ({ ...f, valor: Number(f.valor) })) || [{ duracao_min: 60, modo: 'fixo', bloco_min: 60, valor: '' }, { duracao_min: '', modo: 'bloco', bloco_min: 60, valor: '' }],
-        pacotes: tarifa?.pacotes?.map((p) => ({ ...p, valor: Number(p.valor) })) || [],
+        pacotes: tarifa?.pacotes?.map((p) => ({ ...p, valor: Number(p.valor), medida: medidaDe(p) })) || [],
     })
+    const modalidade = modalidades.find((m) => String(m.id) === String(data.modalidade_id))
 
     const mudarLista = (lista, i, campo, valor) => setData(lista, data[lista].map((x, j) => (j === i ? { ...x, [campo]: valor } : x)))
     const tirar = (lista, i) => setData(lista, data[lista].filter((_, j) => j !== i))
@@ -82,17 +119,26 @@ export default function TarifaForm({ tarifa, versao_de, tipos, unidades }) {
 
     function salvar(e) {
         e.preventDefault()
+        // modalidade não tem faixas (a parte fica escondida): não manda as faixas padrão vazias
+        transform((d) => (modalidade ? { ...d, faixas: [] } : d))
         editando ? put(`/configuracoes/tarifas/${tarifa.id}`) : post('/configuracoes/tarifas')
     }
+    const listaErros = [...new Set(Object.values(errors))]
 
     return (
         <div className="pagina">
-            <TituloPagina titulo={versao_de ? `Nova versão: ${versao_de.nome}` : editando ? `Tabela: ${tarifa.nome}` : 'Nova tabela de estadia'}
+            <TituloPagina titulo={versao_de ? `Nova versão: ${versao_de.nome}` : editando ? `Tabela: ${tarifa.nome}` : modalidade ? `Nova tabela de ${modalidade.nome}` : 'Nova tabela de estadia'}
                 descricao={versao_de ? 'A versão atual vale até a véspera da data de início desta. Mude só o que for reajustar.' : null} />
             <div className="row g-4">
-                <div className="col-lg-7">
+                <div className={modalidade ? 'col-lg-9' : 'col-lg-7'}>
                     <form onSubmit={salvar} className="card" noValidate>
                         <div className="card-body">
+                            {listaErros.length > 0 && (
+                                <div className="alert alert-danger py-2 small" role="alert">
+                                    <strong>Não salvou.</strong> Confira:
+                                    <ul className="mb-0">{listaErros.slice(0, 5).map((m) => <li key={m}>{m}</li>)}</ul>
+                                </div>
+                            )}
                             <div className="row g-2">
                                 <div className="col-sm-7"><Campo rotulo="Nome da tabela" value={data.nome} erro={err('nome')} maxLength={60} onChange={(e) => setData('nome', e.target.value)} /></div>
                                 <div className="col-sm-5">
@@ -102,6 +148,14 @@ export default function TarifaForm({ tarifa, versao_de, tipos, unidades }) {
                                     </Campo>
                                 </div>
                             </div>
+                            {modalidades.length > 0 && (
+                                <Campo as="select" rotulo="Modalidade" value={data.modalidade_id} disabled={editando || !!versao_de} erro={err('modalidade_id')}
+                                    onChange={(e) => setData((d) => ({ ...d, modalidade_id: e.target.value, pacotes: e.target.value ? [] : d.pacotes }))}
+                                    ajuda={editando ? 'A modalidade não muda depois de criada.' : null}>
+                                    <option value="">Estadia (por hora e diária)</option>
+                                    {modalidades.map((m) => <option key={m.id} value={m.id}>{m.nome} (preço fechado)</option>)}
+                                </Campo>
+                            )}
                             <div className="row g-2">
                                 <div className="col-sm-6"><CampoData rotulo="Vale a partir de" value={data.vigencia_inicio} erro={err('vigencia_inicio')} onChange={(v) => setData('vigencia_inicio', v)} disabled={imediato} /></div>
                                 <div className="col-sm-6"><CampoData rotulo="Até (opcional)" value={data.vigencia_fim} erro={err('vigencia_fim')} onChange={(v) => setData('vigencia_fim', v)} /></div>
@@ -132,6 +186,10 @@ export default function TarifaForm({ tarifa, versao_de, tipos, unidades }) {
                                 {err('tipos') && <div className="text-danger small mt-1">{err('tipos')}</div>}
                             </fieldset>
 
+                            {modalidade ? (
+                                <OpcoesModalidade pacotes={data.pacotes} err={err} setPacotes={(v) => setData('pacotes', v)}
+                                    mudar={(i, campo, valor) => mudarLista('pacotes', i, campo, valor)} tirar={(i) => tirar('pacotes', i)} />
+                            ) : <>
                             <div className="row g-2">
                                 <div className="col-sm-6"><CampoMinutos rotulo="Tolerância (minutos grátis)" min="0" value={data.tolerancia_min} erro={err('tolerancia_min')} onChange={(v) => setData('tolerancia_min', v)} /></div>
                                 <div className="col-sm-6"><CampoMinutos rotulo="Fração (min de cortesia)" min="0" value={data.fracao_min} erro={err('fracao_min')} onChange={(v) => setData('fracao_min', v)}
@@ -179,15 +237,16 @@ export default function TarifaForm({ tarifa, versao_de, tipos, unidades }) {
                                 <option value="faixas">Volta a cobrar pelas faixas (com teto nos pacotes)</option>
                                 <option value="pacotes">Só pacotes inteiros (período começado = pacote cheio)</option>
                             </Campo>
+                            </>}
                         </div>
                         <div className="card-footer bg-transparent d-flex flex-wrap gap-2 p-3">
                             {editando && <button type="button" className="btn btn-outline-danger me-auto" onClick={() => setExcluir(true)}>Excluir</button>}
-                            <Link href="/configuracoes/tarifas" className="btn btn-outline-secondary ms-auto">Cancelar</Link>
+                            <Link href={voltar} className="btn btn-outline-secondary ms-auto">Cancelar</Link>
                             <button type="submit" className="btn btn-primary" disabled={processing}>Salvar</button>
                         </div>
                     </form>
                 </div>
-                <div className="col-lg-5"><Simulador regras={data} /></div>
+                {!modalidade && <div className="col-lg-5"><Simulador regras={data} /></div>}
             </div>
             {editando && (
                 <Confirmar aberto={excluir} titulo="Excluir tabela" perigo rotuloOk="Excluir" onCancelar={() => setExcluir(false)} onOk={() => router.delete(`/configuracoes/tarifas/${tarifa.id}`)}>

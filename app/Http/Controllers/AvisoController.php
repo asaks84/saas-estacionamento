@@ -22,7 +22,7 @@ class AvisoController extends Controller
             'texto' => in_array($a->situacao, ['pendente', 'falha'], true) ? Regua::textoAtual($a) : $a->texto,
             'erro' => $a->erro, 'enviado_em' => $a->enviado_em?->format('Y-m-d H:i'),
             'cliente' => $a->cliente?->only(['id', 'nome']), 'cobranca' => $a->cobranca ? ['id' => $a->cobranca->id, 'numero' => $a->cobranca->numero] : null,
-            'impedimento' => Regua::impedimento($a),
+            'impedimento' => Regua::impedimento($a), 'cabe_atraso' => Regua::cabeAtraso($a),
         ];
         $pendentes = Aviso::with(['cliente', 'cobranca'])->whereIn('situacao', ['pendente', 'falha'])->orderBy('previsto_para')->orderBy('id')->get();
         $enviados = Aviso::with(['cliente', 'cobranca'])->whereIn('situacao', ['enviado', 'entregue', 'lido'])->orderByDesc('enviado_em')->limit(100)->get();
@@ -72,6 +72,19 @@ class AvisoController extends Controller
         }
 
         return back()->with($falha ? 'aviso' : 'sucesso', "{$ok} aviso(s) enviado(s)".($falha ? ", {$falha} não saíram (veja o motivo em cada um)." : '.'));
+    }
+
+    /** a cobrança do aviso venceu e só recebeu lembrete/"vence hoje": prepara um aviso de atraso agora */
+    public function atraso(Aviso $aviso): RedirectResponse
+    {
+        [$novo, $motivo] = Regua::novoAtraso($aviso->cobranca);
+        if (! $novo) {
+            return back()->with('erro', $motivo);
+        }
+
+        return back()->with('sucesso', $novo->wasRecentlyCreated || $novo->wasChanged()
+            ? 'Aviso de atraso pronto em "Para enviar".'
+            : 'Esta cobrança já tem aviso de atraso: use "Reenviar" nele.');
     }
 
     /** tira um aviso da lista (não vai ser enviado) */

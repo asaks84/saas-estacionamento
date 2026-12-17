@@ -1,5 +1,6 @@
 import { Link, router } from '@inertiajs/react'
 import { useState } from 'react'
+import AbasCobrancas from '../../Components/AbasCobrancas'
 import TituloPagina from '../../Components/TituloPagina'
 import { data as fData, dataHora } from '../../lib/formato'
 import { telefone } from '../../lib/mascaras'
@@ -8,7 +9,12 @@ import { abrirWhatsApp } from '../../lib/whatsapp'
 
 const SITUACAO = { enviado: ['Enviado', ''], entregue: ['Entregue', 'selo-ok'], lido: ['Lido', 'selo-ok'], falha: ['Falhou', 'selo-erro'], pendente: ['Para enviar', 'selo-aviso'] }
 
-/** Cobranças › Avisos: avisos de cobrança do dia pelo WhatsApp (manual pelo wa.me ou pela API) e os já enviados. */
+/** a cobrança venceu e este aviso dizia que ia vencer: prepara um aviso de atraso */
+function BotaoAtraso({ a, ocupado, post }) {
+    return <button type="button" className="btn btn-sm btn-outline-danger me-1" disabled={ocupado === a.id} onClick={() => post(`/avisos/${a.id}/atraso`, a.id)} title="Prepara um aviso de atraso, que aparece em Para enviar">Enviar aviso de atraso</button>
+}
+
+/** Cobranças › Avisos:avisos de cobrança do dia pelo WhatsApp (manual pelo wa.me ou pela API) e os já enviados. */
 export default function Avisos({ pendentes, enviados, api, automatico, hora, passos }) {
     const pode = usePode()
     const [ocupado, setOcupado] = useState(null)
@@ -22,12 +28,14 @@ export default function Avisos({ pendentes, enviados, api, automatico, hora, pas
 
     return (
         <div className="pagina">
-            <TituloPagina titulo="Avisos de cobrança" descricao={`WhatsApp · régua: ${regua || 'nenhum passo ligado'}`}>
+            <TituloPagina titulo="Cobranças">
                 {pode('configuracoes') && <Link href="/configuracoes/whatsapp/mensagens" className="btn btn-outline-secondary">Mensagens</Link>}
                 {pode('configuracoes') && <Link href="/configuracoes/whatsapp" className="btn btn-outline-secondary">Configurar</Link>}
                 {api && podem.length > 0 && <button type="button" className="btn btn-primary" disabled={ocupado === 'todos'} onClick={() => post('/avisos/enviar-todos')}>{ocupado === 'todos' ? 'Enviando…' : `Enviar todos (${podem.length})`}</button>}
             </TituloPagina>
+            <AbasCobrancas />
             <div className="alert aviso-neutro small">
+                <div className="fw-semibold">Avisos pelo WhatsApp · régua: {regua || 'nenhum passo ligado'}</div>
                 {api
                     ? (automatico ? `Envio automático ligado: os avisos do dia saem sozinhos a partir das ${hora}. Aqui ficam os que ainda vão sair e os que falharam.` : 'A API está ligada, mas o envio automático não: envie por aqui.')
                     : 'Envio manual: "Abrir WhatsApp" abre a conversa com o texto pronto; é só apertar enviar. O aviso fica marcado como enviado.'}
@@ -55,6 +63,7 @@ export default function Avisos({ pendentes, enviados, api, automatico, hora, pas
                                         <td className="text-end text-nowrap">
                                             {!a.impedimento && a.celular && <button type="button" className="btn btn-sm btn-success me-1" disabled={ocupado === a.id} onClick={() => manual(a)}>Abrir WhatsApp</button>}
                                             {!a.impedimento && api && <button type="button" className="btn btn-sm btn-outline-primary me-1" disabled={ocupado === a.id} onClick={() => post(`/avisos/${a.id}/enviar`, a.id)}>Enviar pela API</button>}
+                                            {a.cabe_atraso && <BotaoAtraso a={a} ocupado={ocupado} post={post} />}
                                             <button type="button" className="btn btn-sm btn-link text-muted p-0" onClick={() => post(`/avisos/${a.id}/dispensar`, a.id)} title="Não enviar este aviso">Dispensar</button>
                                         </td>
                                     </tr>
@@ -79,7 +88,7 @@ export default function Avisos({ pendentes, enviados, api, automatico, hora, pas
                                         <td className="d-none d-md-table-cell small">{a.rotulo}</td>
                                         <td><span className={`selo ${(SITUACAO[a.situacao] || [])[1]}`}>{(SITUACAO[a.situacao] || [a.situacao])[0]}</span> <span className="small text-muted">{a.canal === 'api' ? 'pela API' : 'manual'}</span></td>
                                         <td className="text-end text-nowrap">
-                                            {a.impedimento ? <span className="small text-muted" title={a.impedimento}>Não dá para reenviar</span> : (
+                                            {a.cabe_atraso ? <BotaoAtraso a={a} ocupado={ocupado} post={post} /> : a.impedimento ? <span className="small text-muted" title={a.impedimento}>Não dá para reenviar</span> : (
                                                 <>
                                                     {a.celular && <button type="button" className="btn btn-sm btn-outline-success me-1" disabled={ocupado === a.id} onClick={() => manual(a)} title="Abrir o WhatsApp com o texto de novo">Reenviar</button>}
                                                     {api && <button type="button" className="btn btn-sm btn-outline-primary" disabled={ocupado === a.id} onClick={() => post(`/avisos/${a.id}/enviar`, a.id)}>Reenviar pela API</button>}

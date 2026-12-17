@@ -53,7 +53,7 @@ class PdvLavagemTest extends TestCase
         ServicoPreco::create(['servico_id' => $this->cera->id, 'tipo_veiculo_id' => $this->a->tipo->id, 'valor' => 15, 'vigencia_inicio' => '2000-01-01']);
         Pins::definir($this->a->operador, '4831');
         Pins::definir($this->a->gerente, '5072');
-        $this->a->niveis->gerente->update(['permissoes' => ['configuracoes', 'desconto', 'pdv_gerente']]);
+        $this->a->niveis->gerente->update(['permissoes' => ['convenios', 'desconto', 'pdv_gerente']]);
         $ap = Aparelhos::novoCodigo(Aparelho::create(['nome' => 'Balcão']));
         $this->token = $this->postJson('/api/pdv/parear', ['codigo' => $ap])->assertOk()->json('token');
         app(EmpresaAtual::class)->definir($this->a->empresa->id);
@@ -154,6 +154,39 @@ class PdvLavagemTest extends TestCase
         $this->actingAs($this->a->admin)->get('/configuracoes/etapas')->assertInertia(fn ($pg) => $pg->where('estadia.cobrar', false)->where('estadia.tolerancia_min', 15));
     }
 
+    public function test_carro_de_cliente_a_entrega_pergunta_pagar_ou_na_conta(): void
+    {
+        $m = $this->criarCliente($this->a, 'JOAO', 'JOA1O11');
+        $conv = $this->criarCliente($this->a, 'OFICINA', 'OFC1N11');
+        $url = fn (array $v, string $x) => "/api/pdv/lavagens/{$v['lavagem']['id']}/{$x}";
+        // paga agora: sai da conta dele, com recibo
+        $v = $this->vender('JOA1O11', ['adicionais' => []]);
+        $this->pdv()->getJson($url($v, 'calculo'))->assertJsonPath('calculo.a_pagar', 40)->assertJsonPath('calculo.na_conta', 0)->assertJsonPath('lavagem.cliente.id', $m->cliente->id);
+        $this->pdv()->postJson($url($v, 'entregar'), ['destino' => 'pago', 'forma_pagamento_id' => $this->forma('pix'), 'pin' => '4831'])->assertOk()->assertJsonPath('recibo.pago.valor', 40);
+        $this->assertSame('paga', OrdemServico::find($v['lavagem']['id'])->situacao);
+        $this->assertSame($m->cliente->id, Pagamento::latest('id')->first()->cliente_id);
+        // na conta: fica em aberto com ele
+        $v = $this->vender('JOA1O11', ['adicionais' => []]);
+        $this->pdv()->postJson($url($v, 'entregar'), ['destino' => 'conta', 'conta_cliente_id' => $m->cliente->id, 'pin' => '4831'])->assertOk();
+        $o = OrdemServico::find($v['lavagem']['id']);
+        $this->assertSame(['aberta', $m->cliente->id, 'entregue'], [$o->situacao, $o->cliente_id, $o->etapa]);
+        // convênio na entrega: a parte dele vai para o convênio; o excedente do cliente é perguntado
+        $c = Convenio::create(['cliente_id' => $conv->cliente->id]);
+        Convenios::salvarRegras($c, [['servico_id' => $this->lav->id, 'modo' => 'parcial', 'limite_valor' => 30]]);
+        $v = $this->vender('JOA1O11', ['adicionais' => []]);
+        $this->pdv()->postJson($url($v, 'entregar'), ['destino' => 'pago', 'convenio_id' => $c->id, 'forma_pagamento_id' => $this->forma('pix'), 'pin' => '4831'])
+            ->assertOk()->assertJsonPath('recibo.pago.valor', 10);
+        $this->assertSame(30.0, (float) OrdemServico::where('cliente_id', $conv->cliente->id)->where('situacao', 'aberta')->sum('valor'));
+        // convênio já aplicado na venda: não divide de novo e a parte dele não é perguntada
+        [$ordens] = \App\Modulos\Estacionamento\Servicos\Vendas::vender(['placa' => 'JOA1O11', 'servico_id' => $this->lav->id, 'convenio_id' => $c->id, 'destino' => 'entrega']);
+        $this->pdv()->getJson("/api/pdv/lavagens/{$ordens[0]->id}/calculo?convenio_id={$c->id}")->assertOk()->assertJsonPath('calculo.a_pagar', 10)
+            ->assertJsonPath('calculo.na_conta', 30)->assertJsonPath('lavagem.cliente.id', $m->cliente->id);
+        // já está numa cobrança: não recebe pela entrega (recebe pela conta do cliente)
+        $v = $this->vender('JOA1O11', ['adicionais' => []]);
+        \App\Servicos\Cobrancas::emitir($m->cliente->fresh(), '2026-11');
+        $this->pdv()->getJson($url($v, 'calculo'))->assertJsonPath('calculo.a_pagar', 0)->assertJsonPath('calculo.na_conta', 40);
+    }
+
     public function test_carro_em_estadia_pede_o_que_fazer_com_ela(): void
     {
         $this->pdv()->postJson('/api/pdv/estadias', ['placa' => 'PAT1A11', 'tipo_veiculo_id' => $this->a->tipo->id, 'pin' => '4831'])->assertOk();
@@ -208,7 +241,26 @@ class PdvLavagemTest extends TestCase
         // carro com estadia e lavagem abertas: pergunta qual
         $this->pdv()->postJson('/api/pdv/estadias', ['placa' => 'LAV2B22', 'tipo_veiculo_id' => $this->a->tipo->id, 'pin' => '4831'])->assertOk();
         $this->pdv()->getJson('/api/pdv/ticket?q=LAV2B22')->assertOk()->assertJsonCount(2, 'achados');
-        $this->pdv()->getJson('/api/pdv/ticket?q=ZZZ9Z99')->assertStatus(404)->assertJsonPath('erro', 'Nenhum ticket aberto com esse QR, número ou placa.');
+        $this->pdv()->getJson('/api/pdv/ticket?q=ZZZ9Z99')->assertStatus(404)->assertJsonPath('erro', 'Nenhum ticket aberto com esse QR, número, placa ou tag.');
         $this->assertNotEmpty($l);
+    }
+
+    public function test_adicional_ate_pede_o_valor_ao_operador_e_nao_assume_o_maximo(): void
+    {
+        $pesada = Servico::create(['codigo' => 'LP', 'nome' => 'Limpeza pesada', 'papel' => 'adicional', 'preco_modo' => 'ate']);
+        $this->lav->adicionais()->attach($pesada->id);
+        ServicoPreco::create(['servico_id' => $pesada->id, 'tipo_veiculo_id' => $this->a->tipo->id, 'valor' => 80, 'vigencia_inicio' => '2000-01-01']);
+        $this->pdv()->getJson('/api/pdv/lavagens/opcoes')->assertJsonPath('servicos.0.adicionais.1.preco_modo', 'ate');
+        $base = ['placa' => 'LAV9Z99', 'tipo_veiculo_id' => $this->a->tipo->id, 'servico_id' => $this->lav->id, 'adicionais' => [$pesada->id], 'pin' => '4831'];
+
+        // sem o valor: não registra (antes cobrava os R$ 80 da tabela)
+        $this->pdv()->postJson('/api/pdv/lavagens', $base)->assertStatus(422)->assertJsonValidationErrors('valores_adicionais.'.$pesada->id);
+        // acima do máximo: não registra
+        $this->pdv()->postJson('/api/pdv/lavagens', $base + ['valores_adicionais' => [$pesada->id => 90]])->assertStatus(422);
+        $this->assertSame(0, OrdemServico::count());
+
+        $v = $this->pdv()->postJson('/api/pdv/lavagens', $base + ['valores_adicionais' => [$pesada->id => 35]])->assertOk()->json();
+        $this->assertEquals(35.0, (float) OrdemServico::where('servico_id', $pesada->id)->value('valor'));
+        $this->assertEquals(40.0, (float) OrdemServico::find($v['lavagem']['id'])->valor);
     }
 }

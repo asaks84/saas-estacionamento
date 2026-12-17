@@ -31,7 +31,7 @@ class HandleInertiaRequests extends Middleware
                     'nivel' => $usuario->nivel?->nome,
                 ],
                 'acesso_total' => (bool) $usuario->nivel?->fixo,
-                'permissoes' => $usuario->nivel?->fixo ? [] : array_values($usuario->nivel?->permissoes ?? []),
+                'permissoes' => $usuario->nivel?->fixo ? [] : ($usuario->nivel?->permissoesValidas() ?? []),
                 'inatividade_minutos' => config('erp.inatividade_minutos'),
                 'agora' => now()->format('Y-m-d H:i:s'),
             ] : null,

@@ -45,6 +45,12 @@ class Tarifa extends Modelo
         return $this->belongsTo(Unidade::class);
     }
 
+    /** vazio = Estadia normal */
+    public function modalidade(): BelongsTo
+    {
+        return $this->belongsTo(Modalidade::class);
+    }
+
     /** texto curto das regras: "1h R$ 15,00 · cada 1h R$ 5,00 · Diária (12h) R$ 10,00" */
     public function resumo(): string
     {
@@ -55,7 +61,7 @@ class Tarifa extends Modelo
                 : 'cada '.Formato::duracao($f->bloco_min).' '.Formato::moeda($f->valor);
         }
         foreach ($this->pacotes as $p) {
-            $partes[] = $p->nome.($p->duracao_min ? ' ('.Formato::duracao($p->duracao_min).')' : '').' '.Formato::moeda($p->valor);
+            $partes[] = $p->nome.' ('.$p->limite().') '.Formato::moeda($p->valor);
         }
 
         return implode(' · ', $partes) ?: 'Sem regras';

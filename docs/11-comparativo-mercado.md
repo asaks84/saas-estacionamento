@@ -2,6 +2,8 @@
 
 > Parte da documentação do sistema. Índice: [docs/README.md](README.md)
 
+> Documento histórico (09/11/2026), anterior à construção. Onde diz "fatura", ler **cobrança**. "Adotar agora" não quer dizer construído: centro de custo e capacidade de vagas foram adiados para o SaaS (30/11/2026). O que vale está nos outros documentos.
+
 O modelo está alinhado ao mercado em empresa e unidade, alocação de pagamento parcial e convênio como pagador separado. As maiores diferenças estão em cinco pontos: fatura que muda depois de emitida, falta de plano de contas e centro de custo, falta de contas bancárias com conciliação, preços sem vigência e ordem de serviço misturada com item de cobrança.
 
 Referências: ERPs (Odoo, Omie, SAP), plataformas de cobrança recorrente (Stripe Billing, Chargebee) e sistemas de estacionamento.

@@ -114,7 +114,7 @@ export default function Caixas({ mes, caixas, detalhe, retiradas, contas }) {
                             {caixas.length === 0 && <tr><td colSpan="6" className="text-muted small py-3">Nenhum caixa no mês.</td></tr>}
                             {caixas.map((c) => (
                                 <tr key={c.id} role="button" className={detalhe?.id === c.id ? 'table-active' : ''} onClick={() => ir({ caixa: c.id })}>
-                                    <td>{dataHora(c.aberto_em)}<div className="small text-muted">{c.aberto_por}</div></td>
+                                    <td>{dataHora(c.aberto_em)}<div className="small text-muted">{c.modalidade ? `Caixa do ${c.modalidade} · ` : ''}{c.aberto_por}</div></td>
                                     <td>{c.situacao === 'aberto' ? <span className="selo selo-aviso">Aberto</span> : <>{dataHora(c.fechado_em)}<div className="small text-muted">{c.fechado_por}</div></>}</td>
                                     <td className="text-end">{c.total_recebido !== null ? moeda(c.total_recebido) : '—'}</td>
                                     <td className="text-end">{c.esperado !== null ? moeda(c.esperado) : '—'}</td>

@@ -74,6 +74,7 @@ class Folha
                 }
                 $despesa = Despesa::create([
                     'unidade_id' => Ordens::unidadePadrao(),
+                    'funcionario_id' => $f->id,
                     'conta_id' => $contaSalarios,
                     'descricao' => mb_substr('Salário '.$f->nome.' '.self::mes($i['competencia']), 0, 120),
                     'competencia' => $i['competencia'].'-01',
@@ -160,6 +161,7 @@ class Folha
             [$despesa] = Despesas::lancar([
                 'descricao' => 'Diárias '.$f->nome.' '.$periodo.' ('.$dias->count().' dia'.($dias->count() > 1 ? 's' : '').')',
                 'conta_id' => self::conta('despesa_avulsos'),
+                'funcionario_id' => $f->id,
                 'competencia' => $ate->format('Y-m'),
                 'vencimento' => $venc,
                 'valor' => $dias->sum('valor'),

@@ -36,7 +36,7 @@ function Bloco({ titulo, vazio = 'Nada registrado.', linhas, colunas }) {
  */
 export default function DadosPessoais({ dados, cliente_id: id }) {
     const c = dados.cadastro
-    const campos = [['Código', c.codigo], ['Nome', c.nome], ['CPF/CNPJ', c.documento], ['Celular', c.celular && fone(c.celular)], ['Telefone', c.telefone && fone(c.telefone)], ['E-mail', c.email],
+    const campos = [['Código', c.codigo], ['Nome', c.nome], ['Nome fantasia', c.nome_fantasia], ['CPF/CNPJ', c.documento], ['Nota fiscal em nome de', c.nota_fiscal_em_nome_de], ['Celular', c.celular && fone(c.celular)], ['Telefone', c.telefone && fone(c.telefone)], ['E-mail', c.email],
         ['Endereço', c.endereco], ['Cidade', c.cidade], ['CEP', c.cep], ['Cliente desde', c.cliente_desde], ['Vencimento', c.dia_vencimento && `todo dia ${c.dia_vencimento}`],
         ['Observações', c.observacoes], ['Recebe avisos por WhatsApp', c.recebe_avisos_whatsapp ? 'Sim' : 'Não'], ['Origem do cadastro', c.origem], ['Situação', c.ativo ? 'Ativo' : 'Inativo']]
     return (

@@ -61,13 +61,17 @@ class EstadiasSemInternet
             ->filter(fn (Convenio $c) => $c->regra(null))
             ->map(fn (Convenio $c) => self::convenio($c))->sortBy('nome')->values();
 
-        $patio = Estadia::with(['tipo:id,nome', 'cliente:id,nome', 'convenio.cliente:id,nome', 'convenio.regras', 'pacote:id,nome'])
+        $patio = Estadia::with(['tipo:id,nome', 'cliente:id,nome', 'convenio.cliente:id,nome', 'convenio.regras', 'pacote:id,nome', 'modalidade:id,nome,pede_identificador,contrato_servico_id', 'modalidade.contrato:id,cliente_id', 'modalidade.contrato.cliente:id,nome'])
             ->where('situacao', 'patio')->orderByDesc('entrada')->get()
             ->map(fn (Estadia $e) => EstadiaController::linha($e) + [
                 'tipo_veiculo_id' => $e->tipo_veiculo_id,
                 'identificacao' => $e->identificacao,
                 'pacote_id' => $e->pacote_id,
                 'valor_pacote' => $e->valor_pacote !== null ? (float) $e->valor_pacote : null,
+                'modalidade_id' => $e->modalidade_id,
+                'pacote_nome' => $e->pacote_nome,
+                'pacote_duracao_min' => $e->pacote_duracao_min,
+                'pacote_noites' => $e->pacote_noites,
                 'numero_impresso' => $e->numero_impresso,
             ]);
 
@@ -105,13 +109,20 @@ class EstadiasSemInternet
     {
         $e = Estadias::entrar([
             'placa' => $d['placa'] ?? null, 'identificacao' => $d['identificacao'] ?? null, 'modelo' => $d['modelo'] ?? null,
+            // valet: a tag já foi colocada no carro; número repetido sobe igual e vai para o gerente conferir
+            'identificador' => $d['identificador'] ?? null, 'identificador_repetido_ok' => true,
             'tipo_veiculo_id' => $d['tipo_veiculo_id'] ?? null, 'pacote_id' => $d['pacote_id'] ?? null, 'pagar_agora' => ! empty($d['pagar_agora']),
+            'modalidade_id' => $d['modalidade_id'] ?? null, 'valor_entrada' => $d['valor_entrada'] ?? null,
             'forma_pagamento_id' => $d['forma_pagamento_id'] ?? null, 'valor_recebido' => $d['valor_recebido'] ?? null,
             // o celular já avisou que era mensalista e o operador confirmou
             'confirmar_mensalista' => true,
             'entrada' => now()->format('Y-m-d H:i'), 'uuid' => $acao->uuid, 'codigo' => $d['codigo'] ?? null, 'numero_impresso' => $d['numero'] ?? null,
         ]);
         $acao->estadia_id = $e->id;
+        if ($e->identificador && ($outro = Estadias::identificadorEmUso($e->identificador, (int) $e->modalidade_id, $e->unidade_id, $e->id))) {
+            $acao->situacao = 'pendente';
+            $acao->mensagem = 'Identificador '.$e->identificador.' repetido no pátio: tickets '.$outro->numero.' e '.$e->numero.' (entrada feita sem internet). Confira as tags dos dois carros.';
+        }
         if (! empty($d['codigo']) && $e->codigo !== mb_strtolower((string) $d['codigo'])) {
             // não deveria acontecer (código repetido): o QR impresso não abre esta estadia
             $acao->situacao = 'pendente';
@@ -141,11 +152,12 @@ class EstadiasSemInternet
             'forma_pagamento_id' => $d['forma_pagamento_id'] ?? null, 'valor_recebido' => $d['valor_recebido'] ?? null,
             'perdido' => ! empty($d['perdido']), 'retirada_nome' => $d['retirada_nome'] ?? null, 'retirada_documento' => $d['retirada_documento'] ?? null,
         ];
-        if ($cobrado !== null && $destino !== 'mensalista') {
+        $semValor = in_array($destino, ['mensalista', 'sem_cobranca'], true);
+        if ($cobrado !== null && ! $semValor) {
             $dados['cobrado_no_celular'] = $cobrado;
         }
         Estadias::sair($e, $dados);
-        if ($cobrado !== null && $destino !== 'mensalista' && abs($cobrado - $c['a_pagar']) > 0.009) {
+        if ($cobrado !== null && ! $semValor && abs($cobrado - $c['a_pagar']) > 0.009) {
             $acao->situacao = 'pendente';
             $acao->mensagem = 'Diferença de cálculo no ticket '.$e->numero.' ('.$e->rotulo().'): o celular cobrou '.Formato::moeda($cobrado)
                 .' e a gestão calcula '.Formato::moeda($c['a_pagar']).'. Ficou lançado o que foi cobrado.';

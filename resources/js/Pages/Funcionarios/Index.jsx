@@ -1,4 +1,4 @@
-import { useForm } from '@inertiajs/react'
+import { Link, useForm } from '@inertiajs/react'
 import { useState } from 'react'
 import TituloPagina from '../../Components/TituloPagina'
 import AbasFuncionarios from '../../Components/AbasFuncionarios'
@@ -42,7 +42,10 @@ export default function Funcionarios({ funcionarios, tipos }) {
                                     </td>
                                     <td className="small">{f.tipo === 'avulso' ? <>Avulso{f.valor_diaria ? <div className="text-muted">{moeda(f.valor_diaria)} / dia</div> : null}</> : 'Registrado'}</td>
                                     <td className="d-none d-md-table-cell small">{[f.telefone && telefone(f.telefone), f.pix && `Pix: ${f.pix}`].filter(Boolean).join(' · ')}</td>
-                                    <td className="text-end"><button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => abrir(f)} aria-label={`Editar ${f.nome}`}><Icone nome="lapis" tamanho={16} /></button></td>
+                                    <td className="text-end text-nowrap">
+                                        <Link href={`/pagar?estado=todas&funcionario_id=${f.id}`} className="btn btn-sm btn-link">Pagamentos</Link>
+                                        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => abrir(f)} aria-label={`Editar ${f.nome}`}><Icone nome="lapis" tamanho={16} /></button>
+                                    </td>
                                 </tr>
                             ))}
                         </tbody>

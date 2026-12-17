@@ -21,7 +21,7 @@ class Estadia extends Modelo
     use Maiusculas, PertenceAEmpresa;
 
     /** @var list<string> sempre em maiúsculas (Concerns\Maiusculas) */
-    protected array $maiusculas = ['modelo', 'identificacao'];
+    protected array $maiusculas = ['modelo', 'identificacao', 'identificador'];
 
     protected $table = 'estadias';
 
@@ -31,9 +31,10 @@ class Estadia extends Modelo
         'pago' => 'Pago na saída',
         'conta' => 'Na conta do cliente',
         'convenio' => 'Pago pelo convênio',
+        'sem_cobranca' => 'Sem cobrança (valet)',
         'mensalista' => 'Mensalista',
         'gratis' => 'Sem cobrança (tolerância)',
-        'pago_entrada' => 'Diária paga na entrada',
+        'pago_entrada' => 'Pago na entrada',
         'sem_receber' => 'Encerrada sem receber',
     ];
 
@@ -56,6 +57,8 @@ class Estadia extends Modelo
             'desconto' => 'decimal:2',
             'valor_cliente' => 'decimal:2',
             'valor_pacote' => 'decimal:2',
+            'pacote_duracao_min' => 'integer',
+            'pacote_noites' => 'integer',
             'pago_entrada' => 'decimal:2',
             'mensalista' => 'boolean',
             'detalhes' => 'array',
@@ -83,6 +86,29 @@ class Estadia extends Modelo
         return $this->belongsTo(TarifaPacote::class, 'pacote_id');
     }
 
+    /** vazio = Estadia normal */
+    public function modalidade(): BelongsTo
+    {
+        return $this->belongsTo(Modalidade::class);
+    }
+
+    /** preço fechado escolhido na entrada (diária marcada ou opção de uma modalidade) */
+    public function temPacote(): bool
+    {
+        return $this->valor_pacote !== null;
+    }
+
+    /** como a estadia aparece: "Estadia", o nome da diária marcada ou "Cruzeiro · 7 noites" */
+    public function servico(): string
+    {
+        $pacote = $this->pacote_nome ?? $this->pacote?->nome;
+        if ($this->modalidade_id) {
+            return ($this->modalidade?->nome ?? 'Modalidade').($pacote ? ' · '.$pacote : '');
+        }
+
+        return $this->temPacote() ? ($pacote ?? 'Diária') : 'Estadia';
+    }
+
     public function aparelho(): BelongsTo
     {
         return $this->belongsTo(Aparelho::class);
@@ -93,8 +119,28 @@ class Estadia extends Modelo
         return $this->belongsTo(Convenio::class);
     }
 
+    /** como o veículo aparece: placa, identificação ou, no valet, "TAG 200" (com a placa, se tiver) */
     public function rotulo(): string
     {
-        return $this->placa ? Placa::formatar($this->placa) : ($this->identificacao ?: 'Sem placa');
+        $veiculo = $this->veiculoTexto();
+        if ($this->identificador) {
+            return 'TAG '.$this->identificador.($veiculo ? ' · '.$veiculo : '');
+        }
+
+        return $veiculo ?? 'Sem placa';
+    }
+
+    /** só a placa (formatada) ou a identificação de quem não tem placa; null se não tiver nenhuma */
+    public function veiculoTexto(): ?string
+    {
+        return $this->placa ? Placa::formatar($this->placa) : ($this->identificacao ?: null);
+    }
+
+    /** identificador do valet: maiúsculas, sem espaço; letras, números e hífen, até 10 */
+    public static function normalizarIdentificador(?string $v): ?string
+    {
+        $v = mb_strtoupper(preg_replace('/\s+/', '', (string) $v));
+
+        return preg_match('/^[A-Z0-9-]{1,10}$/', $v) ? $v : null;
     }
 }

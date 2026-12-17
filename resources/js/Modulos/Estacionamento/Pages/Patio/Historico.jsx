@@ -16,7 +16,7 @@ function Total({ rotulo, valor, sub }) {
 }
 
 /** Operação › Pátio › Histórico: estadias e lavagens por data de entrada, com os totais do que o filtro pega. */
-export default function PatioHistorico({ linhas, filtros, totais }) {
+export default function PatioHistorico({ linhas, filtros, totais, modalidades = [] }) {
     const [f, setF] = useState(filtros)
     const primeira = useRef(true)
     useEffect(() => {
@@ -36,6 +36,12 @@ export default function PatioHistorico({ linhas, filtros, totais }) {
                 <div className="col-6 col-md-3">
                     <Campo as="select" rotulo="Tipo" value={f.tipo} onChange={(e) => setF({ ...f, tipo: e.target.value })}>
                         {TIPOS.map(([k, r]) => <option key={k} value={k}>{r}</option>)}
+                        {modalidades.length > 0 && (
+                            <optgroup label="Estadias por modalidade">
+                                <option value="normal">Só Estadia (por hora e diária)</option>
+                                {modalidades.map((m) => <option key={m.id} value={`m${m.id}`}>Só {m.nome}</option>)}
+                            </optgroup>
+                        )}
                     </Campo>
                 </div>
                 <div className="col-6 col-md-2">

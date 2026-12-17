@@ -9,27 +9,29 @@ O PDV é online primeiro: o celular com 4G manda os eventos e o servidor calcula
 **O que a API oferece ao PDV**
 
 - Entrada: placa, tipo, hora → cria a estadia e devolve o ticket (número, QR Code). O tipo vem do cadastro, mas o operador pode trocar; tipo sem tabela de estadia não entra.
+- Valet do contrato (28/11/2026): na saída do valet, "Motorista paga agora", "Na conta de" (já com o cliente do contrato) ou "Sem cobrança"; na entrada do valet não aparece "Paga uma parte agora". Funciona sem internet.
+- Valet com tag e modo valet (28/11/2026): na modalidade que pede identificador, a 1ª tela pede a tag (obrigatória) e a placa (opcional), sem tamanho; avisa na hora se a tag está em outro carro do pátio. O ticket sai no papel "Ticket do valet". Aparelho em modo valet (Configurações › Aparelhos): Início com Entrada/Saída do valet, pátio e caixa próprios, sem lavagem; Saída digitando a tag. Funciona sem internet.
+- Entrada de modalidade (27/11/2026): a tela Entrada mostra Estadia, Lavagem e cada modalidade ativa com tabela (Cruzeiro…), menos os valets (com tag): no PDV completo ficam ocultos na Entrada desde 30/11/2026 e só o aparelho em modo valet dá entrada neles. A saída e o pátio do PDV completo continuam mostrando os carros do valet. Na modalidade: placa → tamanho (só os que têm tabela dela) → opção (ex.: 7 noites) → paga tudo agora, só uma parte agora (só na modalidade que aceita: Cruzeiro) ou na saída. Funciona também sem internet (a cópia leva as opções; o tarifador do celular faz a mesma conta).
 - Celular do cliente (opcional) na entrada da estadia e na venda de lavagem, para o ticket e o aviso de lavagem pronta, dizendo para que serve o número (LGPD).
 - Saída: estadia → devolve o valor já com tarifa e convênio aplicados.
 - Pagamento: valor, forma, caixa → baixa pelo serviço único.
-- **Pix pelo Inter com confirmação automática:** o PDV mostra o QR Code / copia e cola de um Pix gerado pelo Inter e fica consultando sozinho (a cada poucos segundos, enquanto a tela estiver aberta) até o banco confirmar; confirmado, a baixa é feita e o ticket libera a saída sem o operador apertar nada. Se o tempo esgotar, o operador consulta de novo ou registra outra forma. De preferência com o aviso do próprio Inter (webhook), e a consulta como garantia. Decidido em 14/11/2026, depois do teste real do boleto: a emissão já atualiza sozinha, mas a confirmação do pagamento na tela da cobrança precisou do botão "Atualizar" (ali a baixa vem pela consulta de 10 em 10 minutos).
+- **Pix pelo Inter com confirmação automática:** o PDV mostra o QR Code / copia e cola de um Pix gerado pelo Inter e fica consultando sozinho (a cada poucos segundos, enquanto a tela estiver aberta) até o banco confirmar; confirmado, a baixa é feita e o ticket libera a saída sem o operador apertar nada. Se o tempo esgotar, o operador consulta de novo ou registra outra forma. A confirmação é só pela consulta: a hospedagem não aceita o webhook do Inter. Decidido em 14/11/2026, depois do teste real do boleto: a emissão já atualiza sozinha, mas a confirmação do pagamento na tela da cobrança precisou do botão "Atualizar" (ali a baixa vem pela consulta de 10 em 10 minutos).
 - Venda de serviço: placa, serviço, adicionais → ordem de serviço com preço da tabela.
-- Caixa: abrir, sangria, suprimento, fechar com saldo informado.
+- Caixa: sangria, suprimento, pagamento e fechamento com o dinheiro contado.
 - Consulta: veículos no pátio, mensalista ativo, convênio da placa.
 
 **Quem atendeu (identificação no PDV)**
 
-O jeito de identificar quem fez cada ação é uma configuração da empresa (ou da unidade):
+Quem fez cada ação:
 
-- **Por PIN** (o padrão do Local): o aparelho do balcão fica sempre conectado como aparelho, sem login de pessoa. Cada ação (entrada, saída, venda, recebimento, mudança de etapa da lavagem) pede o PIN de 4 dígitos de quem está atendendo, e a ação fica no nome dessa pessoa. Quem digitou é o responsável; cada um cuida do próprio PIN.
-- **Por operador de caixa**: uma pessoa abre o turno e tudo sai no nome dela até o fechamento.
+- **Por PIN, sempre:** o operador é identificado pelo próprio PIN (30/11/2026; não existe o modo "operador de caixa"). O aparelho do balcão fica sempre conectado como aparelho, sem login de pessoa. Cada ação (entrada, saída, venda, recebimento, mudança de etapa da lavagem) pede o PIN de 4 dígitos de quem está atendendo, e a ação fica no nome dessa pessoa. Quem digitou é o responsável; cada um cuida do próprio PIN.
 - **Tempo de memória do PIN**: configurável, de "a cada ação" (padrão) até alguns minutos; tocar em "trocar" pede o PIN de novo na hora.
 - **Regras do PIN**:
   - a pessoa escolhe o próprio PIN; PINs óbvios (0000, 1234, 1111...) são recusados;
   - PIN é único na empresa; se alguém escolher um PIN que já é de outra pessoa, o sistema responde só "PIN indisponível, escolha outro" e **cancela o PIN antigo** (que acabou de ser descoberto); o dono cadastra um novo no próximo uso;
   - 5 PINs errados seguidos travam o aparelho por 1 minuto e vão para o registro de atividades;
   - sem internet, o aparelho só pega erro de digitação por uma dica curta do PIN; o PIN vai trancado com a ação e quem confere é o servidor, quando a internet volta (docs/15-plano-pdv.md, PIN sem internet).
-- **Caixa**: uma gaveta só, do aparelho, dividida em turnos. Na troca de turno, quem fecha informa o dinheiro contado; o sistema mostra o esperado (troco inicial + recebido em dinheiro − sangrias) e guarda a diferença com o nome. Cada recebimento continua com o nome de quem digitou o PIN.
+- **Caixa**: uma gaveta só (o valet tem a própria), com **um fechamento por dia**, feito pelo gerente: ele informa o dinheiro contado e o troco que fica; o sistema mostra o esperado e guarda a diferença. O caixa seguinte abre sozinho com esse troco. Cada recebimento continua com o nome de quem digitou o PIN. Detalhes em [15-plano-pdv.md](15-plano-pdv.md), seção 8e.
 - O sistema registra quem **digitou**: a regra de uso é "cada um registra o que fez". Se um dia precisar, a etapa da lavagem ganha um campo "executado por".
 
 **Modo de emergência (sem internet)**
@@ -44,6 +46,8 @@ O PDV não tem banco próprio: com internet, toda operação vai direto para o E
 4. Enviar o mesmo evento duas vezes não duplica nada: o UUID já existe e o servidor ignora a repetição.
 
 **Ticket: uma página com link próprio**
+
+**Ainda não construída** (parte 8.6): o ticket já sai com o QR deste endereço, que por enquanto serve para a leitura no balcão; o cliente que abrir o link não encontra a página.
 
 Cada estadia ganha uma página pública com um código difícil de adivinhar (ex.: `/t/x7k2p9`): placa, hora de entrada, valor até agora e o QR Code da saída. Os canais só entregam essa mesma página:
 

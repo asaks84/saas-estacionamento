@@ -133,6 +133,14 @@ class Convenios
         return $d;
     }
 
+    /** vencimento da parte do convênio numa ordem nova: o próximo fechamento dele (atrasado = o dia da ordem) */
+    public static function vencimentoDaParte(Convenio $c): string
+    {
+        $soltas = self::ordensSoltas($c)->push(new OrdemServico(['data' => today()->toDateString()]));
+
+        return max(self::proximoFechamento($c, $soltas)->toDateString(), today()->toDateString());
+    }
+
     /** convênios com fechamento hoje (ou atrasado): para o aviso no Início e no PDV */
     public static function aFechar(): Collection
     {
@@ -155,6 +163,8 @@ class Convenios
             $cob = Cobrancas::emitir($c->cliente, today()->format('Y-m'), null, true);
         } else {
             $cob = Cobrancas::emitir($c->cliente, today()->format('Y-m'), today()->addDays(7)->toDateString(), true, self::ordensSoltas($c)->pluck('id')->all());
+            // cobradas: passam a vencer junto com a cobrança (senão ficariam vencidas antes dela)
+            OrdemServico::where('cobranca_id', $cob->id)->update(['vencimento' => $cob->vencimento->toDateString()]);
         }
         $c->forceFill(['ultimo_fechamento' => today()])->save();
         Atividades::registrar('convenio_fechado', 'fechamento do convênio '.$c->cliente->nome.': cobrança '.$cob->numero.' de '.Formato::moeda($cob->total));

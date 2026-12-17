@@ -131,8 +131,36 @@ class UsuarioSoPdvTest extends TestCase
             ->assertSessionHasErrors('acessa_gestao');
         $this->a->niveis->gerente->forceFill(['permissoes' => ['usuarios']])->save();
         $this->actingAs($this->a->gerente->fresh())->put("/usuarios/{$adm->id}", ['nome' => $adm->nome, 'acessa_gestao' => false, 'nivel_id' => $adm->nivel_id, 'ativo' => true])
-            ->assertSessionHasErrors('nivel_id');
+            ->assertForbidden(); // a chave usuarios é só do acesso total
         $this->assertTrue($adm->fresh()->acessa_gestao);
+    }
+
+    public function test_operador_do_pdv_manda_no_pin(): void
+    {
+        $op = $this->a->operador;
+        $adm = $this->actingAs($this->a->admin);
+        $base = ['nome' => $op->nome, 'login' => $op->login, 'nivel_id' => $op->nivel_id, 'ativo' => true, 'acessa_gestao' => true];
+        $senha = $op->senha;
+        // desmarcado: o PIN digitado não vale
+        $adm->put("/usuarios/{$op->id}", $base + ['operador_caixa' => false, 'pin' => '4831', 'pin_confirmation' => '4831'])->assertRedirect('/usuarios');
+        $this->assertNull($op->fresh()->pin_hash);
+        // marcado: PIN gravado, e salvar de novo sem PIN não mexe nele
+        $adm->put("/usuarios/{$op->id}", $base + ['operador_caixa' => true, 'pin' => '4831', 'pin_confirmation' => '4831'])->assertRedirect('/usuarios');
+        $adm->put("/usuarios/{$op->id}", $base + ['operador_caixa' => true, 'pin' => ''])->assertRedirect('/usuarios');
+        $this->assertNotNull($op->fresh()->pin_hash);
+        // desmarcou: PIN e código apagados e o PIN não entra mais; a senha fica
+        $adm->post("/usuarios/{$op->id}/codigo-pin");
+        $adm->put("/usuarios/{$op->id}", $base + ['operador_caixa' => false])->assertRedirect('/usuarios');
+        $u = $op->fresh();
+        $this->assertSame([null, null, null, $senha], [$u->pin_hash, $u->pin_offline_hash, $u->pin_codigo_hash, $u->senha]);
+        $this->pdv()->postJson('/api/pdv/pin/conferir', ['pin' => '4831'])->assertStatus(422);
+        // nem gestão nem PDV: não deixa
+        $this->actingAs($this->a->admin)->put("/usuarios/{$op->id}", ['acessa_gestao' => false, 'operador_caixa' => false] + $base)->assertSessionHasErrors('operador_caixa');
+        // cadastrou o próprio PIN no balcão: fica marcado
+        $this->pdv()->postJson('/api/pdv/pin/cadastrar', ['login' => 'a-operador', 'senha' => 'segredo1', 'pin' => '5927'])->assertOk();
+        $this->assertTrue($op->fresh()->operador_caixa);
+        // só PDV nasce operador
+        $this->assertTrue($this->criarSoPdv()[0]->operador_caixa);
     }
 
     public function test_gestao_gera_codigo_novo_para_quem_esqueceu(): void

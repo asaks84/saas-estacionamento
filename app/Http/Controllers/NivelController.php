@@ -24,7 +24,7 @@ class NivelController extends Controller
                     'nome' => $n->nome,
                     'fixo' => $n->fixo,
                     'usuarios' => $n->usuarios_count,
-                    'total_permissoes' => count(array_intersect($n->permissoes ?? [], Nivel::catalogoChaves())),
+                    'total_permissoes' => count($n->permissoesValidas()),
                     'total_catalogo' => $total,
                 ]),
         ]);
@@ -32,7 +32,7 @@ class NivelController extends Controller
 
     public function create(): Response
     {
-        return Inertia::render('Niveis/Form', ['nivel' => null, 'catalogo' => $this->catalogo()]);
+        return Inertia::render('Niveis/Form', ['nivel' => null, 'catalogo' => $this->catalogo(), 'so_acesso_total' => $this->soAcessoTotal()]);
     }
 
     public function edit(Nivel $nivel): Response
@@ -42,10 +42,11 @@ class NivelController extends Controller
                 'id' => $nivel->id,
                 'nome' => $nivel->nome,
                 'fixo' => $nivel->fixo,
-                'permissoes' => array_values($nivel->permissoes ?? []),
+                'permissoes' => $nivel->permissoesValidas(),
                 'usuarios' => $nivel->usuarios()->count(),
             ],
             'catalogo' => $this->catalogo(),
+            'so_acesso_total' => $this->soAcessoTotal(),
         ]);
     }
 
@@ -102,18 +103,25 @@ class NivelController extends Controller
 
     private function lista(Nivel $nivel): string
     {
-        return $nivel->fixo ? 'acesso total' : (implode(', ', $nivel->permissoes ?? []) ?: 'só o dia a dia');
+        return $nivel->fixo ? 'acesso total' : (implode(', ', $nivel->permissoesValidas()) ?: 'só o dia a dia');
+    }
+
+    /** nomes das permissões que só o acesso total tem (aviso na tela) */
+    private function soAcessoTotal(): array
+    {
+        return collect(config('permissoes'))->flatMap(fn ($itens) => $itens)->only(Nivel::SO_ACESSO_TOTAL)->map(fn ($p) => $p[0])->values()->all();
     }
 
     private function catalogo(): array
     {
+        // as de acesso total não aparecem: só o nível fixo tem (Nivel::SO_ACESSO_TOTAL)
         return collect(config('permissoes'))->map(fn ($itens, $grupo) => [
             'grupo' => $grupo,
-            'itens' => collect($itens)->map(fn ($p, $chave) => [
+            'itens' => collect($itens)->except(Nivel::SO_ACESSO_TOTAL)->map(fn ($p, $chave) => [
                 'chave' => $chave,
                 'rotulo' => $p[0],
                 'descricao' => $p[1],
             ])->values(),
-        ])->values()->all();
+        ])->filter(fn ($g) => $g['itens']->isNotEmpty())->values()->all();
     }
 }

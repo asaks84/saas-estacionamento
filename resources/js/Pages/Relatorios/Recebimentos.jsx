@@ -12,9 +12,19 @@ import { usePode } from '../../lib/permissoes'
 
 const ORIGEM = { gestao: 'Gestão', extrato: 'Extrato', importacao: 'Sistema atual', pdv: 'PDV', inter: 'Inter' }
 
-export default function Recebimentos({ filtros, resumo, por_forma, por_categoria, formas, pagamentos, limitado, periodo }) {
+export default function Recebimentos({ filtros, resumo, por_forma, por_categoria, conciliacao, formas, pagamentos, limitado, periodo }) {
     const totalCategoria = Math.round(por_categoria.reduce((s, x) => s + x.total, 0) * 100) / 100
     const totalForma = Math.round(por_forma.reduce((s, x) => s + x.total, 0) * 100) / 100
+    // contas baixadas (valor cheio) menos o que faz elas diferirem do recebido, até chegar no recebido
+    const dif = Math.round((totalCategoria - resumo.total) * 100) / 100
+    const semConta = Math.round((conciliacao.desconto + conciliacao.debito - conciliacao.credito - dif) * 100) / 100
+    const ajustes = [
+        conciliacao.desconto >= 0.005 && { chave: 'desc', rotulo: 'Desconto no recebimento', valor: -conciliacao.desconto },
+        conciliacao.debito >= 0.005 && { chave: 'deb', rotulo: 'Pagou a menos (virou dívida)', valor: -conciliacao.debito },
+        conciliacao.credito >= 0.005 && { chave: 'cred', rotulo: 'Pagou a mais (virou crédito)', valor: conciliacao.credito },
+        Math.abs(semConta) >= 0.005 && { chave: 'sem', rotulo: 'Sem conta / não lançado', valor: semConta },
+    ].filter(Boolean)
+    const reconcilia = !filtros.forma && (ajustes.length > 0 || Math.abs(dif) >= 0.005)
     const pode = usePode()
     const [f, setF] = useState(filtros)
     const [estornar, setEstornar] = useState(null)
@@ -70,14 +80,21 @@ export default function Recebimentos({ filtros, resumo, por_forma, por_categoria
                         </ul>
                         {por_categoria.length > 0 && (
                             <ul className="list-group list-group-flush border-top">
-                                <li className="list-group-item d-flex justify-content-between fw-bold"><span>Total</span><span>{moeda(totalCategoria)}</span></li>
+                                <li className="list-group-item d-flex justify-content-between"><span>{reconcilia ? 'Contas baixadas' : 'Total'}</span><strong>{moeda(totalCategoria)}</strong></li>
+                                {reconcilia && ajustes.map((a) => (
+                                    <li key={a.chave} className="list-group-item d-flex justify-content-between small">
+                                        <span className="text-muted">{a.valor < 0 ? '(−) ' : '(+) '}{a.rotulo}</span>
+                                        <span className={a.chave === 'cred' ? 'text-success' : a.chave === 'desc' || a.chave === 'deb' ? 'text-danger' : ''}>{a.valor < 0 ? '−' : '+'}{moeda(Math.abs(a.valor))}</span>
+                                    </li>
+                                ))}
+                                {reconcilia && <li className="list-group-item d-flex justify-content-between fw-bold border-top"><span>Recebido</span><span>{moeda(resumo.total)}</span></li>}
                             </ul>
                         )}
                         <div className="card-footer small text-muted">
-                            Soma das contas baixadas, como no sistema atual (crédito usado entra negativo).
-                            {filtros.forma ? ' Não segue o filtro de forma de pagamento.' : Math.abs(totalCategoria - resumo.total) >= 0.005
-                                ? <span className="text-danger-emphasis"> Diferença de {moeda(Math.abs(resumo.total - totalCategoria))} para o total recebido: pagamento que virou crédito do cliente (ou entrou sem conta), multa e juros ou sobra não lançada.</span>
-                                : ' Bate com o total recebido.'}
+                            Contas baixadas pelo valor cheio, como no sistema atual (crédito usado entra negativo).
+                            {filtros.forma
+                                ? ' Não segue o filtro de forma de pagamento.'
+                                : reconcilia ? ' As linhas abaixo mostram por que as contas baixadas diferem do que foi recebido.' : ' Bate com o total recebido.'}
                         </div>
                     </div>
                 </div>

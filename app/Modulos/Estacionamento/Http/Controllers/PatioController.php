@@ -4,6 +4,7 @@ namespace App\Modulos\Estacionamento\Http\Controllers;
 
 use App\Models\Cliente;
 use App\Modulos\Estacionamento\Models\Estadia;
+use App\Modulos\Estacionamento\Models\Modalidade;
 use App\Models\FormaPagamento;
 use App\Models\OrdemServico;
 use App\Models\PdvAcao;
@@ -99,7 +100,7 @@ class PatioController extends Controller
     public function historico(Request $request): Response
     {
         $f = $request->validate(['q' => ['nullable', 'string', 'max:40'], 'de' => ['nullable', 'date_format:Y-m-d'], 'ate' => ['nullable', 'date_format:Y-m-d'],
-            'tipo' => ['nullable', 'in:todos,estadia,lavagem'], 'situacao' => ['nullable', 'in:todas,finalizada,cancelada,patio'], 'page' => ['nullable', 'integer', 'min:1']]);
+            'tipo' => ['nullable', 'regex:/^(todos|estadia|lavagem|normal|m\d+)$/'], 'situacao' => ['nullable', 'in:todas,finalizada,cancelada,patio'], 'page' => ['nullable', 'integer', 'min:1']]);
         $de = $f['de'] ?? now()->subDays(30)->toDateString();
         $ate = $f['ate'] ?? now()->toDateString();
         if ($ate < $de) {
@@ -111,14 +112,16 @@ class PatioController extends Controller
         $lista = new LengthAwarePaginator($linhas->forPage($pagina, 50)->values(), $linhas->count(), 50, $pagina,
             ['path' => $request->url(), 'query' => array_filter($filtros)]);
 
-        return Inertia::render('Estacionamento/Pages/Patio/Historico', ['linhas' => $lista, 'filtros' => $filtros, 'totais' => Patio::totais($linhas)]);
+        return Inertia::render('Estacionamento/Pages/Patio/Historico', ['linhas' => $lista, 'filtros' => $filtros, 'totais' => Patio::totais($linhas),
+            'modalidades' => Modalidade::ordenadas()->get(['id', 'nome'])]);
     }
 
     // ---------- correções (permissão patio_corrigir) ----------
 
     public function corrigirEstadia(Request $request, Estadia $estadia): RedirectResponse
     {
-        $d = $request->validate(['placa' => ['nullable', 'string', 'max:10'], 'modelo' => ['nullable', 'string', 'max:40'], 'tipo_veiculo_id' => ['nullable', 'integer']]);
+        $d = $request->validate(['placa' => ['nullable', 'string', 'max:10'], 'modelo' => ['nullable', 'string', 'max:40'], 'tipo_veiculo_id' => ['nullable', 'integer'],
+            'identificador' => ['nullable', 'string', 'max:20']]);
         Patio::corrigirEstadia($estadia, $d);
 
         return back()->with('sucesso', 'Estadia corrigida.');
@@ -136,11 +139,14 @@ class PatioController extends Controller
     {
         $d = $request->validate([
             'saida' => ['required', 'date_format:Y-m-d H:i'], 'motivo' => ['required', 'string', 'max:200'],
-            'como' => ['required', 'in:sem_receber,conta'], 'conta_cliente_id' => ['nullable', 'integer', 'required_if:como,conta'],
-        ], ['motivo.required' => 'Informe o motivo.', 'saida.required' => 'Informe a hora em que o carro saiu.', 'conta_cliente_id.required_if' => 'Escolha o cliente.']);
+            'como' => ['required', 'in:sem_receber,conta,pago'], 'conta_cliente_id' => ['nullable', 'integer', 'required_if:como,conta'],
+            'forma_pagamento_id' => ['nullable', 'integer', 'required_if:como,pago'], 'parcelas' => ['nullable', 'integer', 'min:1'],
+        ], ['motivo.required' => 'Informe o motivo.', 'saida.required' => 'Informe a hora em que o carro saiu.', 'conta_cliente_id.required_if' => 'Escolha o cliente.',
+            'forma_pagamento_id.required_if' => 'Escolha a forma de pagamento.']);
         $e = Patio::encerrarEstadia($estadia, $d);
 
-        return back()->with('sucesso', 'Estadia de '.$e->rotulo().' encerrada · '.Estadia::DESTINOS[$e->destino].'.');
+        return back()->with('sucesso', 'Estadia de '.$e->rotulo().' encerrada · '.Estadia::DESTINOS[$e->destino]
+            .((float) $e->valor_cliente > 0 ? ' · '.Formato::moeda($e->valor_cliente) : '').'.');
     }
 
     public function corrigirLavagem(Request $request, OrdemServico $ordem): RedirectResponse

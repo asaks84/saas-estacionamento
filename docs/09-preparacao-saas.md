@@ -9,7 +9,8 @@ O produto sai pronto para receber outras empresas sem reescrever nada; o que só
 | Empresa e unidade | Em todas as tabelas, com filtro e testes | Tela de cadastro de nova empresa |
 | Configurações | Tudo por tela: preços, tipos, níveis, convênios, logo, nome, regras de mensalidade | Modelos prontos para novas empresas |
 | Integrações | Credenciais do Inter e do WhatsApp por empresa, criptografadas | Assistente de configuração para o cliente |
-| Nota fiscal | Fora do escopo | Serviço intermediário multi-cidade |
+| Nota fiscal | NFS-e do Local pelo Sistema Nacional (pronta) | Outras cidades e regimes |
+| Centro de custo e vagas | Não construídos (adiados em 30/11/2026) | Centro de custo; capacidade e ocupação por unidade |
 | Cobrança dos clientes | Não existe | Plano mensal, suspensão por falta de pagamento |
 | Hospedagem | Hostinger compartilhada | VPS ou nuvem, com monitoramento |
 | Suporte | Você mesmo | Painel para entrar na conta do cliente com registro |

@@ -16,10 +16,12 @@ class ImpressaoModelos
 
     /**
      * chaves aceitas em cada papel (as mesmas de CAMPOS_DO_PAPEL em modelo.js), além de espaço, linha e texto.
-     * Três papéis: o ticket (estadia e lavagem), o recibo (todo pagamento) e o fechamento do caixa.
+     * Quatro papéis: o ticket (estadia e lavagem), o ticket do valet (modalidade que pede o identificador), o recibo
+     * (todo pagamento) e o fechamento do caixa.
      */
     public const CAMPOS = [
         'ticket' => [...self::CABECALHO, 'numero', 'servico', 'placa', 'tamanho', 'entrada', 'pago_entrada', 'qr', 'link', 'carimbo'],
+        'ticket_valet' => [...self::CABECALHO, 'identificador', 'numero', 'servico', 'placa', 'tamanho', 'entrada', 'pago_entrada', 'qr', 'link', 'carimbo'],
         'recibo' => [...self::CABECALHO, 'titulo', 'cliente', 'data', 'placa', 'tamanho', 'entrada', 'saida', 'tempo', 'itens', 'pago', 'na_conta'],
         'fechamento' => [...self::CABECALHO, 'titulo', 'periodo', 'por_servico', 'por_forma', 'dinheiro', 'movimentos', 'assinatura'],
     ];

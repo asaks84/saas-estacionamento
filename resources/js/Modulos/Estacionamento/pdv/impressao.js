@@ -4,7 +4,9 @@ import { linkTicket, moeda, n6 } from '@/pdv/impressao/modelo'
 // Os papéis e o modelo editável ficam no núcleo (resources/js/pdv/impressao/modelo.js).
 
 export const dadosTicket = (r, eu) => ({
-    empresa: eu.empresa, numero: n6(r.numero), servico: r.servico, placa: r.placa, modelo: r.modelo, tamanho: r.tipo, entrada: r.entrada,
+    empresa: eu.empresa, numero: n6(r.numero), servico: r.servico, modelo: r.modelo, tamanho: r.identificador ? null : r.tipo, entrada: r.entrada,
+    // valet: a tag sai à parte (em destaque) e a placa só se tiver
+    identificador: r.identificador || null, placa: r.identificador ? r.veiculo : r.placa,
     link: r.codigo ? linkTicket(r.codigo) : null,
     pago: r.pago ? { valor: r.pago.valor, forma: r.pago.forma } : (r.pago_entrada > 0 ? { valor: r.pago_entrada } : null),
 })

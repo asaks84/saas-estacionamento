@@ -25,7 +25,7 @@ function Numero({ rotulo, r, classe = '', ativo, onClick }) {
     )
 }
 
-export default function PagarIndex({ despesas, filtros, resumo, fornecedores, formas, contas_financeiras }) {
+export default function PagarIndex({ despesas, filtros, resumo, fornecedores, funcionarios, formas, contas_financeiras }) {
     const [f, setF] = useState(filtros)
     const primeira = useRef(true)
     useEffect(() => {
@@ -47,7 +47,8 @@ export default function PagarIndex({ despesas, filtros, resumo, fornecedores, fo
 
     const Acoes = ({ x }) => (
         <>
-            {x.comprovante && <a href={`/pagar/${x.id}/comprovante`} target="_blank" rel="noreferrer" className="btn btn-sm btn-link">Comprovante</a>}
+            {x.comprovante && <a href={`/pagar/${x.id}/comprovante`} target="_blank" rel="noreferrer" className="btn btn-sm btn-link">Ver documento</a>}
+            {x.comprovante_pagamento && <a href={`/pagar/${x.id}/comprovante-pagamento`} target="_blank" rel="noreferrer" className="btn btn-sm btn-link">Ver comprovante</a>}
             {x.situacao === 'aberta' && <>
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => abrirPagar(x)}>Pagar</button>
                 <Link href={x.fatura_id ? `/pagar/faturas/${x.fatura_id}` : `/pagar/${x.id}/editar`} className="btn btn-sm btn-outline-secondary ms-1" aria-label={`Editar ${x.descricao}`}><Icone nome="lapis" tamanho={16} /></Link>
@@ -72,7 +73,7 @@ export default function PagarIndex({ despesas, filtros, resumo, fornecedores, fo
             </div>
 
             <div className="row g-2 mb-1">
-                <div className="col-md-4"><input type="search" className="form-control" placeholder="Descrição ou fornecedor" value={f.q} onChange={muda('q')} aria-label="Buscar" /></div>
+                <div className="col-md-4"><input type="search" className="form-control" placeholder="Descrição, fornecedor ou funcionário" value={f.q} onChange={muda('q')} aria-label="Buscar" /></div>
                 <div className="col-6 col-md-2">
                     <select className="form-select" value={f.estado} onChange={muda('estado')} aria-label="Situação">
                         <option value="abertas">A pagar</option><option value="atrasadas">Atrasadas</option><option value="hoje">Vencem hoje</option>
@@ -89,6 +90,13 @@ export default function PagarIndex({ despesas, filtros, resumo, fornecedores, fo
                 <div className="col-6 col-md-2"><CampoData rotulo="Até" value={f.ate} onChange={muda('ate')} className="mb-2" /></div>
             </div>
 
+            {f.funcionario_id && (
+                <div className="alert alert-info d-flex align-items-center justify-content-between gap-2 py-2">
+                    <span>Pagamentos de <strong>{funcionarios.find((o) => o.id === Number(f.funcionario_id))?.nome ?? 'funcionário'}</strong></span>
+                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setF((x) => ({ ...x, funcionario_id: '' }))}>Ver todos</button>
+                </div>
+            )}
+
             <div className="card d-none d-md-block">
                 <div className="table-responsive">
                     <table className="table table-hover align-middle mb-0">
@@ -100,7 +108,7 @@ export default function PagarIndex({ despesas, filtros, resumo, fornecedores, fo
                                     <td className="text-nowrap">{fData(x.situacao === 'paga' ? x.pago_em : x.vencimento)}</td>
                                     <td>
                                         <div className="fw-semibold">{x.descricao}{x.parcela && <span className="text-muted fw-normal"> · {x.parcela}</span>}{x.recorrente && <span className="selo ms-1">fixa</span>}</div>
-                                        <div className="small text-muted">{[x.fornecedor?.nome, x.conta, `ref. ${competencia(x.competencia)}`].filter(Boolean).join(' · ')}</div>
+                                        <div className="small text-muted">{[x.funcionario?.nome, x.fornecedor?.nome, x.conta, `ref. ${competencia(x.competencia)}`].filter(Boolean).join(' · ')}</div>
                                         {x.situacao === 'paga' && <div className="small text-muted">{x.forma} · saiu de {x.conta_financeira}</div>}
                                         {x.situacao === 'cancelada' && x.motivo_cancelamento && <div className="small text-muted">{x.motivo_cancelamento}</div>}
                                     </td>
@@ -126,7 +134,7 @@ export default function PagarIndex({ despesas, filtros, resumo, fornecedores, fo
                                 <div className="fw-semibold">{x.descricao}{x.parcela && <span className="text-muted fw-normal"> · {x.parcela}</span>}</div>
                                 <div className="fw-semibold text-nowrap">{moeda(x.situacao === 'paga' ? x.valor_pago : x.valor)}</div>
                             </div>
-                            <div className="small text-muted">{[x.fornecedor?.nome, x.conta].filter(Boolean).join(' · ')}</div>
+                            <div className="small text-muted">{[x.funcionario?.nome, x.fornecedor?.nome, x.conta].filter(Boolean).join(' · ')}</div>
                             <div className="d-flex align-items-center gap-2 mt-1">
                                 <span className="small">{x.situacao === 'paga' ? `pago ${fData(x.pago_em)}` : `vence ${fData(x.vencimento)}`}</span>
                                 <SeloDespesa estado={x.estado} />{x.recorrente && <span className="selo">fixa</span>}

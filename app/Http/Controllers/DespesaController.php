@@ -6,10 +6,12 @@ use App\Models\ContaFinanceira;
 use App\Models\Despesa;
 use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
+use App\Models\Funcionario;
 use App\Servicos\Despesas;
 use App\Servicos\FormasPagamento;
 use App\Servicos\LeitorDocumento;
 use App\Servicos\PlanoContas;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -28,6 +30,7 @@ class DespesaController extends Controller
             'id' => $x->id,
             'descricao' => $x->descricao,
             'fornecedor' => $x->fornecedor?->only(['id', 'nome']),
+            'funcionario' => $x->funcionario?->only(['id', 'nome']),
             'conta' => $x->conta ? $x->conta->codigo.' '.$x->conta->nome : null,
             'competencia' => $x->competencia->format('Y-m'),
             'vencimento' => $x->vencimento->format('Y-m-d'),
@@ -42,9 +45,18 @@ class DespesaController extends Controller
             'forma' => $x->forma?->nome,
             'conta_financeira' => $x->contaFinanceira?->nome,
             'comprovante' => (bool) $x->comprovante,
+            'comprovante_pagamento' => (bool) $x->comprovante_pagamento,
             'observacao' => $x->observacao,
             'motivo_cancelamento' => $x->motivo_cancelamento,
         ];
+    }
+
+    /** contas lançáveis; "pessoal" = do grupo Pessoal, onde a tela pede o funcionário */
+    public static function contas(): \Illuminate\Support\Collection
+    {
+        $pessoal = PlanoContas::dePessoal();
+
+        return PlanoContas::lancaveis()->map(fn ($c) => ['id' => $c['id'], 'rotulo' => $c['codigo'].' '.$c['nome'], 'pessoal' => in_array((int) $c['id'], $pessoal, true)]);
     }
 
     private function opcoes(): array
@@ -52,8 +64,9 @@ class DespesaController extends Controller
         FormasPagamento::garantirPadrao();
 
         return [
-            'contas' => PlanoContas::lancaveis()->map(fn ($c) => ['id' => $c['id'], 'rotulo' => $c['codigo'].' '.$c['nome']]),
+            'contas' => self::contas(),
             'fornecedores' => Fornecedor::where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'conta_padrao_id']),
+            'funcionarios' => Funcionario::orderByDesc('ativo')->orderBy('nome')->get(['id', 'nome', 'ativo']),
             'formas' => FormaPagamento::where('ativa', true)->where('tipo', '<>', 'nao_informada')->orderBy('ordem')->get(['id', 'nome', 'conta_financeira_id']),
             'contas_financeiras' => ContaFinanceira::where('ativa', true)->orderBy('ordem')->get(['id', 'nome']),
         ];
@@ -66,20 +79,23 @@ class DespesaController extends Controller
             'estado' => ['nullable', 'in:abertas,atrasadas,hoje,pagas,canceladas,todas'],
             'q' => ['nullable', 'string', 'max:80'],
             'fornecedor_id' => ['nullable', 'integer'],
+            'funcionario_id' => ['nullable', 'integer'],
             'de' => ['nullable', 'date_format:Y-m-d'],
             'ate' => ['nullable', 'date_format:Y-m-d'],
         ]);
         $estado = $f['estado'] ?? 'abertas';
         $hoje = now()->toDateString();
         $q = trim((string) ($f['q'] ?? ''));
-        $lista = Despesa::with(['fornecedor:id,nome', 'conta:id,codigo,nome', 'forma:id,nome', 'contaFinanceira:id,nome'])
+        $lista = Despesa::with(['fornecedor:id,nome', 'funcionario:id,nome', 'conta:id,codigo,nome', 'forma:id,nome', 'contaFinanceira:id,nome'])
             ->when($estado === 'abertas', fn ($w) => $w->where('situacao', 'aberta'))
             ->when($estado === 'atrasadas', fn ($w) => $w->where('situacao', 'aberta')->where('vencimento', '<', $hoje))
             ->when($estado === 'hoje', fn ($w) => $w->where('situacao', 'aberta')->where('vencimento', $hoje))
             ->when($estado === 'pagas', fn ($w) => $w->where('situacao', 'paga'))
             ->when($estado === 'canceladas', fn ($w) => $w->where('situacao', 'cancelada'))
-            ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w->where('descricao', 'like', "%{$q}%")->orWhereHas('fornecedor', fn ($o) => $o->where('nome', 'like', "%{$q}%"))))
+            ->when($q !== '', fn ($w) => $w->where(fn ($w) => $w->where('descricao', 'like', "%{$q}%")->orWhereHas('fornecedor', fn ($o) => $o->where('nome', 'like', "%{$q}%"))
+                ->orWhereHas('funcionario', fn ($o) => $o->where('nome', 'like', "%{$q}%"))))
             ->when($f['fornecedor_id'] ?? null, fn ($w, $id) => $w->where('fornecedor_id', $id))
+            ->when($f['funcionario_id'] ?? null, fn ($w, $id) => $w->where('funcionario_id', $id))
             ->when($f['de'] ?? null, fn ($w, $d) => $w->where($estado === 'pagas' ? 'pago_em' : 'vencimento', '>=', $d))
             ->when($f['ate'] ?? null, fn ($w, $d) => $w->where($estado === 'pagas' ? 'pago_em' : 'vencimento', '<=', $d))
             ->when($estado === 'pagas', fn ($w) => $w->orderByDesc('pago_em'), fn ($w) => $w->orderBy('vencimento'))
@@ -87,7 +103,7 @@ class DespesaController extends Controller
 
         return Inertia::render('Pagar/Index', [
             'despesas' => $lista,
-            'filtros' => ['estado' => $estado, 'q' => $q, 'fornecedor_id' => $f['fornecedor_id'] ?? '', 'de' => $f['de'] ?? '', 'ate' => $f['ate'] ?? ''],
+            'filtros' => ['estado' => $estado, 'q' => $q, 'fornecedor_id' => $f['fornecedor_id'] ?? '', 'funcionario_id' => $f['funcionario_id'] ?? '', 'de' => $f['de'] ?? '', 'ate' => $f['ate'] ?? ''],
             'resumo' => Despesas::resumo(),
         ] + $this->opcoes());
     }
@@ -97,6 +113,7 @@ class DespesaController extends Controller
         return $request->validate([
             'descricao' => ['required', 'string', 'max:120'],
             'fornecedor_id' => ['nullable', 'integer'],
+            'funcionario_id' => ['nullable', 'integer'],
             'conta_id' => ['required', 'integer'],
             'competencia' => ['required', 'date_format:Y-m'],
             'vencimento' => ['required', 'date_format:Y-m-d'],
@@ -113,9 +130,34 @@ class DespesaController extends Controller
             'vencimento.required' => 'Informe o vencimento.', 'comprovante.mimes' => 'Comprovante em PDF ou imagem (JPG, PNG).', 'comprovante.max' => 'Comprovante de até 5 MB.']);
     }
 
-    public function create(): Response
+    public function create(Request $request): Response
     {
-        return Inertia::render('Pagar/Form', ['despesa' => null] + $this->opcoes());
+        return Inertia::render('Pagar/Form', ['despesa' => null, 'do_extrato' => self::doExtrato($request)] + $this->opcoes());
+    }
+
+    /** endereço da conferência do extrato para onde volta depois de lançar uma saída dele */
+    private const VOLTAR_EXTRATO = '#^/extrato/conferir/[A-Za-z0-9]{24}$#';
+
+    /**
+     * "Lançar conta paga" da conferência do extrato (Inter ou CSV): valor, data e descrição vêm da saída
+     * guardada no servidor durante a conferência (não da tela). Conta financeira: a que tem o nome do banco.
+     */
+    private static function doExtrato(Request $request): ?array
+    {
+        $token = (string) $request->query('extrato');
+        if (! preg_match('/^[A-Za-z0-9]{24}$/', $token)) {
+            return null;
+        }
+        $lote = Cache::get(ExtratoController::chave($token));
+        $s = collect($lote['lista_saidas'] ?? [])->firstWhere('id', (string) $request->query('saida'));
+        if (! $s) {
+            return null;
+        }
+        $banco = ($lote['origem'] ?? '') === 'inter' ? 'inter' : (preg_match('/^NU_|nubank/i', (string) ($lote['arquivo'] ?? '')) ? 'nubank' : null);
+        $conta = $banco ? ContaFinanceira::where('ativa', true)->where('nome', 'like', '%'.$banco.'%')->orderBy('ordem')->value('id') : null;
+
+        return ['voltar' => '/extrato/conferir/'.$token, 'descricao' => mb_substr((string) $s['descricao'], 0, 120), 'valor' => (float) $s['valor'],
+            'data' => $s['data'], 'conta_financeira_id' => $conta];
     }
 
     public function store(Request $request): RedirectResponse
@@ -123,8 +165,9 @@ class DespesaController extends Controller
         $d = $this->dados($request, true);
         $criadas = Despesas::lancar($d, $request->file('comprovante'));
         $msg = count($criadas) > 1 ? count($criadas).' parcelas lançadas' : (! empty($d['pago']) ? 'Conta lançada como paga' : 'Conta lançada');
+        $voltar = (string) $request->input('voltar');
 
-        return redirect('/pagar')->with('sucesso', $msg.'.');
+        return redirect(preg_match(self::VOLTAR_EXTRATO, $voltar) ? $voltar : '/pagar')->with('sucesso', $msg.'.');
     }
 
     /**
@@ -162,7 +205,7 @@ class DespesaController extends Controller
     public function edit(Despesa $despesa): Response
     {
         return Inertia::render('Pagar/Form', ['despesa' => self::linha($despesa->load('fornecedor', 'conta')) + [
-            'fornecedor_id' => $despesa->fornecedor_id, 'conta_id' => $despesa->conta_id]] + $this->opcoes());
+            'fornecedor_id' => $despesa->fornecedor_id, 'funcionario_id' => $despesa->funcionario_id, 'conta_id' => $despesa->conta_id]] + $this->opcoes());
     }
 
     public function update(Request $request, Despesa $despesa): RedirectResponse
@@ -202,10 +245,30 @@ class DespesaController extends Controller
         return back()->with('sucesso', 'Conta cancelada.');
     }
 
+    /** documento da conta (boleto, nota, fatura, recibo) */
     public function comprovante(Despesa $despesa): StreamedResponse
     {
-        abort_unless($despesa->comprovante && \Storage::disk('local')->exists($despesa->comprovante), 404);
+        return self::abrir($despesa->comprovante, $despesa->comprovante_nome);
+    }
 
-        return \Storage::disk('local')->response($despesa->comprovante, $despesa->comprovante_nome ?? basename($despesa->comprovante));
+    /** comprovante enviado ao pagar */
+    public function comprovantePagamento(Despesa $despesa): StreamedResponse
+    {
+        return self::abrir($despesa->comprovante_pagamento, $despesa->comprovante_pagamento_nome);
+    }
+
+    private static function abrir(?string $caminho, ?string $nome): StreamedResponse
+    {
+        abort_unless($caminho && \Storage::disk('local')->exists($caminho), 404);
+
+        // abre na tela só PDF ou imagem, com o tipo fixo da extensão; outro arquivo (guardado antes da correção) é baixado
+        $tipo = Despesas::TIPOS_COMPROVANTE[strtolower(pathinfo($caminho, PATHINFO_EXTENSION))] ?? null;
+        // arquivo antigo com extensão estranha: abre se o conteúdo for PDF ou imagem (sempre com o tipo fixo da lista)
+        $tipo ??= in_array($lido = \Storage::disk('local')->mimeType($caminho), Despesas::TIPOS_COMPROVANTE, true) ? $lido : null;
+        $nome ??= basename($caminho);
+
+        return $tipo
+            ? \Storage::disk('local')->response($caminho, $nome, ['Content-Type' => $tipo])
+            : \Storage::disk('local')->download($caminho, $nome, ['Content-Type' => 'application/octet-stream']);
     }
 }

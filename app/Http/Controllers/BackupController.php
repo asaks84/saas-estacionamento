@@ -6,6 +6,9 @@ use App\Models\Empresa;
 use App\Models\Integracao;
 use App\Servicos\Backup\GoogleDrive;
 use App\Support\Atividades;
+use App\Support\EmpresaAtual;
+use Closure;
+use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -20,8 +23,29 @@ use Symfony\Component\HttpFoundation\Response as HttpResponse;
  * Configurações › Backup: backup diário no servidor e a cópia criptografada no Google Drive. O dono cria o app no
  * Google Cloud e informa aqui o ID e a chave do cliente (criptografados) e a senha do backup; depois conecta a conta.
  */
-class BackupController extends Controller
+class BackupController extends Controller implements HasMiddleware
 {
+    /**
+     * O backup é do servidor inteiro (todas as empresas e o banco do sistema atual) e a integração do Drive é uma só.
+     * Por isso a tela é só da empresa dona do servidor (a primeira cadastrada); a rota já exige "configuracoes",
+     * que só o nível de acesso total tem (Nivel::SO_ACESSO_TOTAL).
+     */
+    public static function middleware(): array
+    {
+        return [function ($request, Closure $next) {
+            abort_unless(self::donoDoServidor(), 403);
+
+            return $next($request);
+        }];
+    }
+
+    public static function donoDoServidor(): bool
+    {
+        $atual = app(EmpresaAtual::class)->id();
+
+        return $atual !== null && $atual === Empresa::orderBy('id')->value('id');
+    }
+
     private function integracao(): Integracao
     {
         return GoogleDrive::integracao() ?? new Integracao(['tipo' => 'google_drive', 'ambiente' => 'producao', 'ativo' => false]);

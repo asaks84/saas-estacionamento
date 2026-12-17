@@ -54,3 +54,18 @@ export function CampoArquivo({ form, rotulo = 'Comprovante (PDF ou foto, até 5 
         </div>
     )
 }
+
+/** a conta escolhida é do grupo Pessoal (salários, diárias, benefícios...)? Só nelas a conta leva funcionário. */
+export const contaDePessoal = (contas, contaId) => !!contas.find((c) => c.id === Number(contaId))?.pessoal
+
+/** Funcionário da conta: aparece só em conta do grupo Pessoal. Inativos só aparecem se já estiverem escolhidos. */
+export function CampoFuncionario({ form, funcionarios, className = '' }) {
+    const lista = funcionarios.filter((f) => f.ativo || f.id === Number(form.data.funcionario_id))
+    return (
+        <Campo as="select" rotulo="Funcionário" value={form.data.funcionario_id} onChange={(e) => form.setData('funcionario_id', e.target.value)} erro={form.errors.funcionario_id} className={className}
+            ajuda="Benefício, adiantamento... A conta aparece nos pagamentos do funcionário.">
+            <option value="">Nenhum</option>
+            {lista.map((f) => <option key={f.id} value={f.id}>{f.nome}{f.ativo ? '' : ' (inativo)'}</option>)}
+        </Campo>
+    )
+}

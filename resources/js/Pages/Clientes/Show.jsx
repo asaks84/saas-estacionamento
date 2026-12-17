@@ -44,8 +44,10 @@ function DescontoPontualidade({ cliente, regraEmpresa, revisar }) {
     const [aberta, setAberta] = useState(!!revisar)
     const form = useForm({ modo: proprio ? 'cliente' : 'empresa', valor: proprio ? cliente.desconto_pontualidade : 0 })
     const abrir = () => { form.setData({ modo: proprio ? 'cliente' : 'empresa', valor: proprio ? cliente.desconto_pontualidade : 0 }); form.clearErrors(); setAberta(true) }
-    const salvar = () => form.transform((d) => ({ valor: d.modo === 'cliente' ? d.valor : null }))
-        .put(`/clientes/${cliente.id}/desconto-pontualidade`, { preserveScroll: true, onSuccess: () => setAberta(false) })
+    const salvar = () => {
+        form.transform((d) => ({ valor: d.modo === 'cliente' ? d.valor : null }))
+        form.put(`/clientes/${cliente.id}/desconto-pontualidade`, { preserveScroll: true, onSuccess: () => setAberta(false) })
+    }
     const texto = proprio
         ? (cliente.desconto_pontualidade > 0 ? <><strong>{moeda(cliente.desconto_pontualidade)}</strong> por mês, pagando as mensalidades até o vencimento</> : 'Sem desconto para este cliente')
         : <>Regra da empresa: {regraEmpresa}</>
@@ -89,7 +91,10 @@ function VoltaPausa({ pausa, contrato, onFechar }) {
     const valor = form.data.valor === '' ? calculado : Number(form.data.valor)
     return (
         <Janela aberta titulo="Voltou da pausa" rotuloOk="Encerrar pausa" onFechar={onFechar} ocupado={form.processing}
-            onEnviar={() => form.transform((d) => ({ ...d, valor: dia === 1 ? null : valor })).post(`/pausas/${pausa.id}/voltar`, { preserveScroll: true, onSuccess: onFechar })}>
+            onEnviar={() => {
+                form.transform((d) => ({ ...d, valor: dia === 1 ? null : valor }))
+                form.post(`/pausas/${pausa.id}/voltar`, { preserveScroll: true, onSuccess: onFechar })
+            }}>
             <p className="small text-muted">Pausa de {mesAno(pausa.inicio)} a {mesAno(pausa.fim)}. A pausa termina no mês anterior à volta e o resto do mês da volta é cobrado proporcional, sem desconto de pontualidade.</p>
             <CampoData rotulo="Voltou em" value={form.data.data} erro={form.errors.data} onChange={(v) => form.setData({ ...form.data, data: v, valor: '' })} />
             {dia === 1 ? (
@@ -177,9 +182,12 @@ function AcoesMensalidade({ veiculo, contrato, periodos, pausaPadrao, unidades }
                     </Janela>
 
                     <Janela aberta={janela === 'pausa'} titulo="Pausar mensalidade" onFechar={fechar} ocupado={pausa.processing}
-                        onEnviar={() => pausa.transform((d) => (doMes
-                            ? { ...d, mes_valor: d.mes_acao === 'proporcional' ? propValor : null, mes_credito: doMes.situacao === 'paga' ? d.mes_credito : null }
-                            : { ...d, mes_acao: 'manter', mes_valor: null, mes_credito: null })).post(`/mensalidades/${contrato.id}/pausar`, opcoes)}>
+                        onEnviar={() => {
+                            pausa.transform((d) => (doMes
+                                ? { ...d, mes_valor: d.mes_acao === 'proporcional' ? propValor : null, mes_credito: doMes.situacao === 'paga' ? d.mes_credito : null }
+                                : { ...d, mes_acao: 'manter', mes_valor: null, mes_credito: null }))
+                            pausa.post(`/mensalidades/${contrato.id}/pausar`, opcoes)
+                        }}>
                         <p className="text-muted">Nos meses pausados a mensalidade cheia não é gerada; se houver taxa de reserva, ela é cobrada no lugar.</p>
                         <div className="row g-2">
                             <div className="col-6"><CampoData mes rotulo="De" value={pausa.data.de} erro={pausa.errors.de} onChange={(v) => pausa.setData('de', v)} /></div>
@@ -274,11 +282,15 @@ function Anonimizar({ cliente, lgpd, onFechar }) {
     )
 }
 
-export default function ClienteShow({ cliente, veiculos, pagadores, periodos, pausa_padrao, abertas, total_aberto, cobrancas, pagamentos, mes_atual, regras_boleto_empresa, boleto_regras_sugerido, estornos = [], credito_estornavel = 0, formas_estorno = [], lgpd = { bloqueios: [], motivos: {} } }) {
+export default function ClienteShow({ cliente, veiculos, pagadores, contratos_servico: contratosServico = [], periodos, pausa_padrao, abertas, total_aberto, cobrancas, pagamentos, mes_atual, regras_boleto_empresa, boleto_regras_sugerido, estornos = [], credito_estornavel = 0, formas_estorno = [], lgpd = { bloqueios: [], motivos: {} } }) {
     const interLigado = !!usePage().props.empresa?.inter
     const pode = usePode()
     const { unidades = [] } = usePage().props
     const [confirmar, setConfirmar] = useState(null)
+    // veículo removido sai da tela (o histórico fica); "Ver removidos" mostra para reativar
+    const [verRemovidos, setVerRemovidos] = useState(false)
+    const removidos = veiculos.filter((v) => !v.ativo).length
+    const visiveis = verRemovidos ? veiculos : veiculos.filter((v) => v.ativo)
     const endereco = [cliente.logradouro, cliente.numero, cliente.complemento].filter(Boolean).join(', ')
     const cidade = [cliente.bairro, cliente.cidade && `${cliente.cidade}${cliente.uf ? '/' + cliente.uf : ''}`, cliente.cep && mCep(cliente.cep)].filter(Boolean).join(' · ')
 
@@ -307,7 +319,7 @@ export default function ClienteShow({ cliente, veiculos, pagadores, periodos, pa
 
     return (
         <div className="pagina">
-            <TituloPagina titulo={cliente.nome}>
+            <TituloPagina titulo={cliente.nome} descricao={cliente.nome_fantasia || undefined}>
                 {!cliente.anonimizado_em && <Link href={`/clientes/${cliente.id}/editar`} className="btn btn-outline-secondary d-inline-flex align-items-center gap-2"><Icone nome="lapis" tamanho={16} /> Editar</Link>}
             </TituloPagina>
             <div className="d-flex flex-wrap gap-2 mb-3" style={{ marginTop: -12 }}>
@@ -324,6 +336,7 @@ export default function ClienteShow({ cliente, veiculos, pagadores, periodos, pa
                         <div className="card-body">
                             <dl className="ficha-dados mb-0">
                                 <dt>CPF/CNPJ</dt><dd>{cliente.documento || '—'}</dd>
+                                {cliente.nf_tomador && cliente.nf_documento && (<><dt>Nota fiscal em nome de</dt><dd>{cliente.nf_nome}<span className="d-block text-muted small">{cliente.nf_documento}</span></dd></>)}
                                 <dt>Celular</dt><dd>{cliente.celular ? telefone(cliente.celular) : '—'}{cliente.telefone && <span className="d-block text-muted small">Tel. {telefone(cliente.telefone)}</span>}
                                     <div className="mt-2"><Contato celular={cliente.celular} telefone={cliente.telefone} /></div></dd>
                                 {cliente.email && (<><dt>E-mail</dt><dd>{cliente.email}</dd></>)}
@@ -350,6 +363,26 @@ export default function ClienteShow({ cliente, veiculos, pagadores, periodos, pa
                         </div>
                     )}
 
+                    {(contratosServico.length > 0 || (pode('contratos_servico') && cliente.ativo)) && (
+                        <div className="card mt-4">
+                            <div className="card-header d-flex align-items-center"><span className="flex-grow-1">Contratos de serviço</span>
+                                {pode('contratos_servico') && cliente.ativo && <Link href={`/contratos-servico/novo?cliente=${cliente.id}`} className="btn btn-sm btn-outline-secondary">Novo</Link>}
+                            </div>
+                            {contratosServico.length === 0
+                                ? <div className="card-body small text-muted">Valor combinado sem veículo (ex.: taxa do valet): cada data marcada vira uma ordem.</div>
+                                : (
+                                    <ul className="list-group list-group-flush">
+                                        {contratosServico.map((c) => (
+                                            <li key={c.id} className={`list-group-item d-flex align-items-center gap-2 bg-transparent${c.ativo ? '' : ' inativo'}`}>
+                                                <span className="flex-grow-1">{pode('contratos_servico') ? <Link href={`/contratos-servico/${c.id}`}>{c.descricao}</Link> : c.descricao}</span>
+                                                <span className="small text-nowrap">{moeda(c.valor)}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                        </div>
+                    )}
+
                     {regras_boleto_empresa && <DescontoPontualidade key={revisarDesconto || 'desconto'} cliente={cliente} regraEmpresa={textoRegra('desconto', regras_boleto_empresa)} revisar={revisarDesconto} />}
                     {(interLigado || cliente.regras_boleto) && regras_boleto_empresa && <RegrasBoletoCliente cliente={cliente} empresa={regras_boleto_empresa} />}
 
@@ -373,8 +406,8 @@ export default function ClienteShow({ cliente, veiculos, pagadores, periodos, pa
                         <h2 className="fs-5 fw-semibold flex-grow-1 mb-0">Veículos</h2>
                         {cliente.ativo && <Link href={`/clientes/${cliente.id}/veiculos/novo`} className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1"><Icone nome="mais" tamanho={16} /> Adicionar veículo</Link>}
                     </div>
-                    {veiculos.length === 0 && <div className="alert aviso-neutro">Nenhum veículo cadastrado.</div>}
-                    {veiculos.map((v) => {
+                    {visiveis.length === 0 && <div className="alert aviso-neutro">Nenhum veículo cadastrado.</div>}
+                    {visiveis.map((v) => {
                         const atual = v.contratos.find((c) => c.situacao !== 'encerrado')
                         const antigos = v.contratos.filter((c) => c !== atual)
                         return (
@@ -430,6 +463,11 @@ export default function ClienteShow({ cliente, veiculos, pagadores, periodos, pa
                             </div>
                         )
                     })}
+                    {removidos > 0 && (
+                        <button type="button" className="btn btn-link btn-sm px-0 text-muted" onClick={() => setVerRemovidos(!verRemovidos)}>
+                            {verRemovidos ? 'Esconder removidos' : `Ver removidos (${removidos})`}
+                        </button>
+                    )}
 
                 </div>
             </div>

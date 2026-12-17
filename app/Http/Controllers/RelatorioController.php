@@ -45,6 +45,7 @@ class RelatorioController extends Controller
             ],
             'por_forma' => $validos->groupBy(fn ($p) => $p->forma?->nome ?? 'Não informada')->map(fn ($g, $nome) => ['nome' => $nome, 'qtd' => $g->count(), 'total' => round((float) $g->sum('valor'), 2)])->sortByDesc('total')->values(),
             'por_categoria' => Relatorios::porCategoria($de, $ate),
+            'conciliacao' => Relatorios::conciliacao($de, $ate),
             'formas' => \App\Models\FormaPagamento::orderBy('ordem')->get(['id', 'nome']),
             'pagamentos' => $pagamentos->take(500)->map(fn (Pagamento $p) => [
                 'id' => $p->id,

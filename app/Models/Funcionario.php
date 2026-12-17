@@ -28,4 +28,10 @@ class Funcionario extends Modelo
     {
         return $this->hasMany(Diaria::class);
     }
+
+    /** contas a pagar ligadas a ele: salário, diárias, benefícios, adiantamentos */
+    public function despesas(): HasMany
+    {
+        return $this->hasMany(Despesa::class);
+    }
 }

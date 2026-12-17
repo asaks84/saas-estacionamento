@@ -58,6 +58,7 @@ function Nova({ eu, opcoes, onVoltar, onFeito }) {
     const [servico, setServico] = useState(null)
     const [valorAte, setValorAte] = useState(0)
     const [adicionais, setAdicionais] = useState([])
+    const [valoresAd, setValoresAd] = useState({}) // adicionais "até": valor digitado pelo operador
     const [celular, setCelular] = useState('')
     const [forma, setForma] = useState(null)
     const [recebido, setRecebido] = useState(0)
@@ -85,7 +86,10 @@ function Nova({ eu, opcoes, onVoltar, onFeito }) {
     const sv = opcoes.servicos.find((s) => s.id === servico)
     const precoServico = sv ? (sv.preco_modo === 'ate' ? valorAte : sv.precos[tipo]) : 0
     const adicionaisDisp = (sv?.adicionais || []).filter((a) => a.precos[tipo] !== undefined)
-    const total = Math.round((precoServico + adicionais.reduce((s, id) => s + (adicionaisDisp.find((a) => a.id === id)?.precos[tipo] || 0), 0)) * 100) / 100
+    const precoAdicional = (a) => (a.preco_modo === 'ate' ? (valoresAd[a.id] || 0) : a.precos[tipo])
+    const total = Math.round((precoServico + adicionais.reduce((s, id) => { const a = adicionaisDisp.find((x) => x.id === id); return s + (a ? precoAdicional(a) : 0) }, 0)) * 100) / 100
+    // adicional "até" marcado precisa do valor (maior que zero e até o máximo da tabela)
+    const faltaValorAd = adicionaisDisp.some((a) => a.preco_modo === 'ate' && adicionais.includes(a.id) && !((valoresAd[a.id] || 0) > 0 && valoresAd[a.id] <= a.precos[tipo]))
     const formaObj = opcoes.formas.find((f) => f.id === forma)
 
     const ir = (e) => { setErro(null); setEtapa(e) }
@@ -95,7 +99,8 @@ function Nova({ eu, opcoes, onVoltar, onFeito }) {
     const escolherServico = (s) => {
         setServico(s.id)
         setAdicionais([])
-        setValorAte(s.precos[tipo])
+        setValoresAd({})
+        setValorAte(0) // o operador digita o valor; não assume o máximo
         if (s.preco_modo === 'ate') ir('valor')
         else if (s.adicionais.some((a) => a.precos[tipo] !== undefined)) ir('adicionais')
         else depoisAdicionais()
@@ -111,6 +116,7 @@ function Nova({ eu, opcoes, onVoltar, onFeito }) {
             setErro(null)
             api('POST', '/lavagens', {
                 pin, placa, modelo, tipo_veiculo_id: tipo, celular, servico_id: servico, adicionais, valor: sv?.preco_modo === 'ate' ? valorAte : null,
+                valores_adicionais: Object.fromEntries(adicionaisDisp.filter((a) => a.preco_modo === 'ate' && adicionais.includes(a.id)).map((a) => [a.id, valoresAd[a.id] || 0])),
                 pagar_agora: agora, forma_pagamento_id: agora ? forma : null, valor_recebido: valorRecebido, pix_id: pixId,
                 estadia_id: info?.estadia?.id ?? null, estadia_acao: info?.estadia ? estadiaAcao : null,
             }).then(setFeito).catch((e) => setErro(e.message)).finally(() => setEnviando(false))
@@ -168,7 +174,7 @@ function Nova({ eu, opcoes, onVoltar, onFeito }) {
                         <button type="button" className="btn btn-outline-primary btn-lg" onClick={() => { setEstadiaAcao('manter'); ir('veiculo') }}>Continua cobrando<span className="d-block small">a estadia sai normalmente depois</span></button>
                         <button type="button" className="btn btn-outline-danger btn-lg" disabled={info.estadia.pago_entrada > 0} onClick={() => { setEstadiaAcao('cancelar'); ir('veiculo') }}>Cancelar a estadia<span className="d-block small">pede o PIN de um gerente</span></button>
                     </div>
-                    {info.estadia.pago_entrada > 0 && <div className="small text-muted mt-2">A diária foi paga na entrada: a estadia não pode ser cancelada aqui.</div>}
+                    {info.estadia.pago_entrada > 0 && <div className="small text-muted mt-2">Houve pagamento na entrada: a estadia não pode ser cancelada aqui.</div>}
                 </div>
             )}
 
@@ -213,15 +219,29 @@ function Nova({ eu, opcoes, onVoltar, onFeito }) {
                 <div className="mt-3">
                     <div className="fw-semibold mb-2">Adicionais</div>
                     <div className="list-group">
-                        {adicionaisDisp.map((a) => (
-                            <label key={a.id} className="list-group-item d-flex gap-3 align-items-center py-3">
-                                <input className="form-check-input m-0" type="checkbox" checked={adicionais.includes(a.id)} onChange={(e) => setAdicionais(e.target.checked ? [...adicionais, a.id] : adicionais.filter((x) => x !== a.id))} />
-                                <span className="flex-grow-1">{a.nome}</span><strong>{moeda(a.precos[tipo])}</strong>
-                            </label>
-                        ))}
+                        {adicionaisDisp.map((a) => {
+                            const marcado = adicionais.includes(a.id)
+                            const ate = a.preco_modo === 'ate'
+                            return (
+                                <div key={a.id} className="list-group-item py-3">
+                                    <label className="d-flex gap-3 align-items-center m-0">
+                                        <input className="form-check-input m-0" type="checkbox" checked={marcado} onChange={(e) => setAdicionais(e.target.checked ? [...adicionais, a.id] : adicionais.filter((x) => x !== a.id))} />
+                                        <span className="flex-grow-1">{a.nome}</span><strong>{ate ? `até ${moeda(a.precos[tipo])}` : moeda(a.precos[tipo])}</strong>
+                                    </label>
+                                    {ate && marcado && (
+                                        <div className="mt-2">
+                                            <label className="form-label small mb-1" htmlFor={`valor-extra-${a.id}`}>Valor de {a.nome} (até {moeda(a.precos[tipo])})</label>
+                                            <CampoDinheiro id={`valor-extra-${a.id}`} autoFocus value={valoresAd[a.id] || 0} onChange={(v) => setValoresAd((m) => ({ ...m, [a.id]: v }))} />
+                                            {(valoresAd[a.id] || 0) > a.precos[tipo] && <div className="text-danger small mt-1">No máximo {moeda(a.precos[tipo])}.</div>}
+                                        </div>
+                                    )}
+                                </div>
+                            )
+                        })}
                     </div>
                     <div className="d-flex justify-content-between fs-4 fw-bold mt-3"><span>Total</span><span>{moeda(total)}</span></div>
-                    <button type="button" className="btn btn-primary btn-lg w-100 mt-3" onClick={depoisAdicionais}>{adicionais.length ? 'Continuar' : 'Sem adicionais'}</button>
+                    {faltaValorAd && <div className="text-muted small mt-2">Digite o valor de cada adicional marcado.</div>}
+                    <button type="button" className="btn btn-primary btn-lg w-100 mt-3" disabled={faltaValorAd} onClick={depoisAdicionais}>{adicionais.length ? 'Continuar' : 'Sem adicionais'}</button>
                 </div>
             )}
 

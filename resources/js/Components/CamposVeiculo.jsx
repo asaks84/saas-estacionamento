@@ -22,7 +22,7 @@ export default function CamposVeiculo({ data, setData, errors, tipos = [], semPl
             <div className="row g-2">
                 <div className={colPlaca}>
                     {semPlaca
-                        ? <Campo rotulo="Identificação (quadro, série ou apelido)" value={data.identificacao || ''} erro={errors.identificacao} obrigatorio={ob('identificacao')} maxLength={60} onChange={(e) => setData('identificacao', e.target.value)} />
+                        ? <Campo rotulo="Identificação (quadro, série ou apelido)" maiusculas value={data.identificacao || ''} erro={errors.identificacao} obrigatorio={ob('identificacao')} maxLength={60} onChange={(e) => setData('identificacao', e.target.value)} />
                         : <Campo rotulo="Placa" value={mPlaca(data.placa)} erro={errors.placa} obrigatorio={ob('placa')} autoCapitalize="characters" onChange={(e) => setData('placa', e.target.value)} />}
                 </div>
                 {mostrarTipo && (
@@ -34,9 +34,9 @@ export default function CamposVeiculo({ data, setData, errors, tipos = [], semPl
                     </div>
                 )}
                 {!mostrarTipo && <div className="w-100 d-none d-sm-block" />}
-                <div className={`col-sm-4${xl(2)}`}><Campo rotulo="Marca" value={data.marca || ''} erro={errors.marca} obrigatorio={ob('marca')} maxLength={30} onChange={(e) => setData('marca', e.target.value)} /></div>
-                <div className={`col-sm-5${xl(3)}`}><Campo rotulo="Modelo" value={data.modelo || ''} erro={errors.modelo} obrigatorio={ob('modelo')} maxLength={40} onChange={(e) => setData('modelo', e.target.value)} /></div>
-                <div className={`col-sm-3${xl(2)}`}><Campo rotulo="Cor" value={data.cor || ''} erro={errors.cor} obrigatorio={ob('cor')} maxLength={20} onChange={(e) => setData('cor', e.target.value)} /></div>
+                <div className={`col-sm-4${xl(2)}`}><Campo rotulo="Marca" maiusculas value={data.marca || ''} erro={errors.marca} obrigatorio={ob('marca')} maxLength={30} onChange={(e) => setData('marca', e.target.value)} /></div>
+                <div className={`col-sm-5${xl(3)}`}><Campo rotulo="Modelo" maiusculas value={data.modelo || ''} erro={errors.modelo} obrigatorio={ob('modelo')} maxLength={40} onChange={(e) => setData('modelo', e.target.value)} /></div>
+                <div className={`col-sm-3${xl(2)}`}><Campo rotulo="Cor" maiusculas value={data.cor || ''} erro={errors.cor} obrigatorio={ob('cor')} maxLength={20} onChange={(e) => setData('cor', e.target.value)} /></div>
             </div>
         </>
     )

@@ -151,7 +151,7 @@ class ConfiguracoesTest extends TestCase
         }
         $this->actingAs($a->admin)->post('/empresa/link-cadastro')->assertSessionHas('sucesso');
         $this->assertNotNull($a->empresa->fresh()->codigo_publico);
-        $this->actingAs($a->admin)->put('/empresa/config', ['dia_vencimento_padrao' => 10, 'periodos' => ['Diurno', '24 horas'], 'pausa_taxa_tipo' => 'pct', 'pausa_taxa_valor' => 30])->assertSessionHasNoErrors();
+        $this->actingAs($a->admin)->put('/empresa/config', ['dia_vencimento_padrao' => 10, 'periodos' => ['Diurno', '24 horas'], 'pausa_taxa_tipo' => 'pct', 'pausa_taxa_valor' => 30, 'mensalidade_recadastro_dias' => 60])->assertSessionHasNoErrors();
         $this->assertSame(['Diurno', '24 horas'], $a->empresa->fresh()->config('periodos'));
     }
 }

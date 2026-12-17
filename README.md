@@ -14,7 +14,7 @@ Etapas 1 (fundação), 2 (cadastros e configurações), 3 (dinheiro) e 4 (opera�
 
 - **Laravel 13** (PHP 8.3+) + **MySQL**
 - Telas: **Inertia 3 + React 19 + Bootstrap 5.3** (personalizado com o visual da marca, tema claro e escuro)
-- PDV: PWA no celular, online primeiro, API com Laravel Sanctum
+- PDV: PWA no celular, online primeiro, API com token próprio por aparelho
 - Filas e tarefas agendadas pelo cron (hospedagem compartilhada)
 
 ## Documentação

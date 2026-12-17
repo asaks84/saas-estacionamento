@@ -6,6 +6,7 @@ use App\Models\Ajuste;
 use App\Models\Cliente;
 use App\Models\OrdemServico;
 use App\Models\Servico;
+use App\Models\TipoVeiculo;
 use App\Models\Unidade;
 use App\Models\Veiculo;
 use App\Support\Atividades;
@@ -68,17 +69,20 @@ class Ordens
 
     /** Lavagem/serviço com adicionais: uma ordem por serviço, adicionais ligados à principal. */
     /** preço do serviço pelo tipo do veículo na data; no modo "até", valida o valor informado */
-    public static function precoServico(Servico $s, int $tipoVeiculoId, ?int $unidade, Carbon $dia, ?float $informado = null): float
+    public static function precoServico(Servico $s, int $tipoVeiculoId, ?int $unidade, Carbon $dia, ?float $informado = null, string $campo = 'valor'): float
     {
         $tabela = Precos::servico($s->id, $tipoVeiculoId, $unidade, $dia);
         if ($tabela === null) {
-            $tipo = \App\Models\TipoVeiculo::find($tipoVeiculoId)?->nome ?? 'este tipo de veículo';
+            $tipo = TipoVeiculo::find($tipoVeiculoId)?->nome ?? 'este tipo de veículo';
             self::erro('servico', "\"{$s->nome}\" não tem preço para {$tipo}. Cadastre em Configurações › Lavagens e serviços.");
         }
-        // "até": o valor da tabela é o máximo; quem lança informa o valor cobrado
-        if ($s->preco_modo === 'ate' && $informado !== null) {
+        // "até": o valor da tabela é o máximo; quem lança informa o valor cobrado (obrigatório: nunca assume o máximo)
+        if ($s->preco_modo === 'ate') {
+            if ($informado === null) {
+                self::erro($campo, "Informe o valor de \"{$s->nome}\" (até ".Formato::moeda($tabela).').');
+            }
             if ($informado <= 0 || $informado > $tabela) {
-                self::erro('valor', "O valor de \"{$s->nome}\" vai até ".Formato::moeda($tabela).'.');
+                self::erro($campo, "O valor de \"{$s->nome}\" vai até ".Formato::moeda($tabela).'.');
             }
 
             return $informado;
@@ -87,14 +91,15 @@ class Ordens
         return $tabela;
     }
 
-    public static function lancarServico(Veiculo $veiculo, Servico $principal, array $adicionais, ?string $data = null, ?float $valorPrincipal = null): array
+    /** $valoresAdicionais: [adicional_id => valor] dos adicionais com preço "até" */
+    public static function lancarServico(Veiculo $veiculo, Servico $principal, array $adicionais, ?string $data = null, ?float $valorPrincipal = null, array $valoresAdicionais = []): array
     {
         $dia = Carbon::parse($data ?? now());
         $unidade = self::unidadePadrao();
-        $preco = fn (Servico $s, ?float $informado) => self::precoServico($s, $veiculo->tipo_veiculo_id, $unidade, $dia, $informado);
+        $preco = fn (Servico $s, ?float $informado, string $campo = 'valor') => self::precoServico($s, $veiculo->tipo_veiculo_id, $unidade, $dia, $informado, $campo);
 
-        return DB::transaction(function () use ($veiculo, $principal, $adicionais, $dia, $preco, $valorPrincipal) {
-            $base = ['tipo' => 'servico', 'veiculo_id' => $veiculo->id, 'data' => $dia->toDateString(), 'vencimento' => $dia->toDateString()];
+        return DB::transaction(function () use ($veiculo, $principal, $adicionais, $dia, $preco, $valorPrincipal, $valoresAdicionais) {
+            $base = ['tipo' => 'servico', 'veiculo_id' => $veiculo->id, 'data' => $dia->toDateString(), 'vencimento' => $veiculo->cliente ? Cobrancas::proximoVencimento($veiculo->cliente, $dia) : $dia->toDateString()];
             $p = self::lancar($base + ['servico_id' => $principal->id, 'descricao' => $principal->nome, 'valor' => $preco($principal, $valorPrincipal)]);
             $ordens = [$p];
             $permitidos = $principal->adicionais()->pluck('servicos.id')->all();
@@ -102,7 +107,7 @@ class Ordens
                 if (! in_array($a->id, $permitidos)) {
                     self::erro('adicionais', "\"{$a->nome}\" não é adicional de \"{$principal->nome}\".");
                 }
-                $ordens[] = self::lancar($base + ['servico_id' => $a->id, 'principal_id' => $p->id, 'descricao' => $a->nome, 'valor' => $preco($a, null)]);
+                $ordens[] = self::lancar($base + ['servico_id' => $a->id, 'principal_id' => $p->id, 'descricao' => $a->nome, 'valor' => $preco($a, self::valorInformado($valoresAdicionais, $a->id), 'valores_adicionais.'.$a->id)]);
             }
             Atividades::registrar('ordem_lancada', $veiculo->rotulo().': '.collect($ordens)->map(fn ($o) => '#'.$o->numero.' '.$o->descricao.' '.Formato::moeda($o->valor))->implode(', '));
 
@@ -110,12 +115,20 @@ class Ordens
         });
     }
 
+    /** valor digitado para um serviço (lista [id => valor]); vazio = não informado */
+    public static function valorInformado(array $valores, int $id): ?float
+    {
+        $v = $valores[$id] ?? null;
+
+        return ($v === null || $v === '') ? null : round((float) $v, 2);
+    }
+
     /** Estadia, débito ou crédito lançado direto na conta do cliente (débito e crédito exigem motivo). */
     public static function lancarNaConta(Cliente $cliente, string $tipo, float $valor, string $descricao, ?string $data = null, ?string $motivo = null): OrdemServico
     {
         return DB::transaction(function () use ($cliente, $tipo, $valor, $descricao, $data, $motivo) {
             $dia = Carbon::parse($data ?? now())->toDateString();
-            $o = self::lancar(['tipo' => $tipo, 'cliente_id' => $cliente->id, 'valor' => $valor, 'descricao' => $descricao, 'data' => $dia, 'vencimento' => $tipo === 'credito' ? null : $dia]);
+            $o = self::lancar(['tipo' => $tipo, 'cliente_id' => $cliente->id, 'valor' => $valor, 'descricao' => $descricao, 'data' => $dia, 'vencimento' => $tipo === 'credito' ? null : Cobrancas::proximoVencimento($cliente, $dia)]);
             if (in_array($tipo, ['credito', 'debito'])) {
                 Ajuste::create(['tipo' => $tipo, 'cliente_id' => $cliente->id, 'ordem_id' => $o->id, 'valor' => $o->valor, 'motivo' => $motivo ?: $descricao, 'criado_por' => Auth::id()]);
             }

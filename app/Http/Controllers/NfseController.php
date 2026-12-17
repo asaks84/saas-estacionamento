@@ -10,6 +10,7 @@ use App\Models\Integracao;
 use App\Models\Nfse;
 use App\Models\OrdemServico;
 use App\Servicos\Nfse\ConfigNfse;
+use App\Servicos\Nfse\Danfse;
 use App\Servicos\Nfse\Dps;
 use App\Servicos\Nfse\Notas;
 use App\Servicos\Nfse\SefinNacional;
@@ -159,7 +160,7 @@ class NfseController extends Controller
     {
         $aba = in_array($r->query('aba'), ['cobrancas', 'ordens', 'avulsos', 'notas'], true) ? $r->query('aba') : 'cobrancas';
         $mes = $this->mes($r);
-        [$de, $ate] = $this->periodo($r);
+        [$de, $ate] = $aba === 'notas' ? $this->periodoNotas($r) : $this->periodo($r);
         $props = [
             'aba' => $aba, 'filtros' => ['mes' => $mes, 'q' => (string) $r->query('q', ''), 'de' => $de, 'ate' => $ate],
             'resumo' => $this->resumoCompetencia($r),
@@ -176,9 +177,13 @@ class NfseController extends Controller
         } elseif ($aba === 'avulsos') {
             $props['avulsos'] = $this->buscarAvulsos((string) $r->query('q', ''));
         } else {
-            $props['notas'] = Nfse::with('cliente:id,nome')->withCount('ordens')->orderByDesc('id')->paginate(30)->withQueryString()
+            $props['notas'] = Nfse::with('cliente:id,nome')->withCount('ordens')
+                // a data que a lista mostra: a da emissão ou, sem ela (rejeitada, enviando), a da tentativa
+                ->when($de, fn ($q) => $q->whereRaw('COALESCE(emitida_em, criado_em) >= ?', [$de.' 00:00:00']))
+                ->when($ate, fn ($q) => $q->whereRaw('COALESCE(emitida_em, criado_em) <= ?', [$ate.' 23:59:59']))
+                ->orderByDesc('id')->paginate(30)->withQueryString()
                 ->through(fn (Nfse $n) => ['id' => $n->id, 'situacao' => $n->situacao, 'ambiente' => $n->ambiente, 'numero' => $n->numero_nfse, 'dps' => $n->serie.'-'.$n->numero_dps,
-                    'valor' => (float) $n->valor, 'tomador' => $n->tomador_nome, 'cliente' => $n->tomador_identificado ? null : $n->cliente?->nome, 'documento' => $n->tomador_documento ? Documento::formatar($n->tomador_documento) : null,
+                    'valor' => (float) $n->valor, 'tomador' => $n->tomador_nome, 'cliente' => $n->tomador_identificado && $n->tomador_nome === $n->cliente?->nome ? null : $n->cliente?->nome, 'documento' => $n->tomador_documento ? Documento::formatar($n->tomador_documento) : null,
                     'emitida_em' => $n->emitida_em?->format('d/m/Y H:i') ?? $n->criado_em?->format('d/m/Y H:i'), 'mensagem' => $n->mensagem, 'chave' => $n->chave_acesso,
                     'iss_retido' => $n->iss_retido, 'valor_iss' => $n->valor_iss !== null ? (float) $n->valor_iss : null,
                     'valor_ret_federal' => $n->valor_ret_federal !== null ? (float) $n->valor_ret_federal : null, 'servicos' => $n->ordens_count]);
@@ -195,13 +200,29 @@ class NfseController extends Controller
         return is_string($m) && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $m) ? $m : Notas::mesPadrao();
     }
 
+    /** período da aba Notas: De e Até opcionais (em branco, todas); invertido, troca */
+    private function periodoNotas(Request $r): array
+    {
+        $de = $this->dataDa($r, 'de');
+        $ate = $this->dataDa($r, 'ate');
+
+        return $de && $ate && $de > $ate ? [$ate, $de] : [$de, $ate];
+    }
+
+    /** data "aaaa-mm-dd" do endereço; vazia ou inválida, null */
+    private function dataDa(Request $r, string $campo): ?string
+    {
+        $v = $r->query($campo);
+
+        return is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && checkdate((int) substr($v, 5, 2), (int) substr($v, 8, 2), (int) substr($v, 0, 4)) ? $v : null;
+    }
+
     /** período da aba Ordens de serviço (de/até "aaaa-mm-dd"; padrão: o mês atual; invertido, troca) */
     private function periodo(Request $r): array
     {
-        $ok = fn ($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && checkdate((int) substr($v, 5, 2), (int) substr($v, 8, 2), (int) substr($v, 0, 4));
         $hoje = now()->setTimezone('America/Sao_Paulo');
-        $de = $ok($r->query('de')) ? $r->query('de') : $hoje->copy()->startOfMonth()->toDateString();
-        $ate = $ok($r->query('ate')) ? $r->query('ate') : $hoje->copy()->endOfMonth()->toDateString();
+        $de = $this->dataDa($r, 'de') ?? $hoje->copy()->startOfMonth()->toDateString();
+        $ate = $this->dataDa($r, 'ate') ?? $hoje->copy()->endOfMonth()->toDateString();
 
         return $de <= $ate ? [$de, $ate] : [$ate, $de];
     }
@@ -262,7 +283,7 @@ class NfseController extends Controller
      */
     private function cobrancasDoMes(string $mes): array
     {
-        $cobs = Notas::cobrancasDoMes($mes)->with('cliente:id,nome,documento')->orderBy('vencimento')->orderBy('numero')->get();
+        $cobs = Notas::cobrancasDoMes($mes)->with('cliente:id,nome,nome_fantasia,documento')->orderBy('vencimento')->orderBy('numero')->get();
         $porCobranca = CobrancaItem::whereIn('cobranca_id', $cobs->pluck('id'))->whereNotNull('ordem_id')->get(['cobranca_id', 'ordem_id'])->groupBy('cobranca_id');
         $valores = Notas::semNota()->whereIn('id', $porCobranca->flatten()->pluck('ordem_id'))->pluck('valor', 'id');
 
@@ -272,7 +293,7 @@ class NfseController extends Controller
             $servicos = ($porCobranca[$c->id] ?? collect())->pluck('ordem_id')->unique()->filter(fn ($id) => isset($valores[$id]))
                 ->map(fn ($id) => ['id' => $id, 'valor' => round((float) $valores[$id], 2)])->values();
 
-            return ['id' => $c->id, 'numero' => $c->numero, 'cliente_id' => $c->cliente_id, 'nome' => $c->cliente?->nome,
+            return ['id' => $c->id, 'numero' => $c->numero, 'cliente_id' => $c->cliente_id, 'nome' => $c->cliente?->nome, 'fantasia' => $c->cliente?->nome_fantasia,
                 'documento' => Documento::valido($c->cliente?->documento) ? Documento::formatar($c->cliente->documento) : null,
                 'vencimento' => $c->vencimento->format('Y-m-d'), 'situacao' => $c->situacao, 'situacao_nome' => Cobranca::SITUACOES[$c->situacao] ?? $c->situacao,
                 'total' => (float) $c->total, 'desconto' => (float) $c->desconto,
@@ -292,7 +313,7 @@ class NfseController extends Controller
         }
         $n = ctype_digit($q) ? (int) $q : null;
         $placa = Placa::normalizar($q);
-        $ordens = Notas::semNota()->with('cliente:id,nome,documento,cidade,cep,logradouro,bairro,cidade_ibge,cidade_ibge_cep,nf_tomador,nf_iss_retido,nf_retem_federal', 'estadia:id,numero,numero_impresso')
+        $ordens = Notas::semNota()->with('cliente:id,nome,documento,cidade,cep,logradouro,bairro,cidade_ibge,cidade_ibge_cep,nf_tomador,nf_documento,nf_nome,nf_iss_retido,nf_retem_federal', 'estadia:id,numero,numero_impresso')
             ->where(function ($w) use ($n, $placa) {
                 if ($n) {
                     $w->orWhere('numero', $n)->orWhereHas('estadia', fn ($e) => $e->where('numero', $n)->orWhere('numero_impresso', $n));
@@ -318,11 +339,15 @@ class NfseController extends Controller
     {
         $doc = Documento::valido($c->documento);
         $reter = $doc && Dps::municipioDoCliente($c) === ConfigNfse::ler()['municipio_ibge'];
+        // dados de nota diferentes do cadastro (nota em outro nome): valem quando o cadastro pede a nota com tomador
+        $outro = $c->nf_tomador && Documento::valido($c->nf_documento) && trim((string) $c->nf_nome) !== '';
+        $comTomador = $c->nf_tomador && ($doc || $outro);
 
         return ['id' => $c->id, 'nome' => $c->nome, 'documento' => $doc ? Documento::formatar($c->documento) : null,
             'pode_identificar' => $doc, 'pode_reter' => $reter,
-            'identificar' => $doc && $c->nf_tomador, 'retido' => $reter && $c->nf_tomador && $c->nf_iss_retido,
-            'federal' => $doc && $c->nf_tomador && $c->nf_retem_federal];
+            'identificar' => $comTomador, 'retido' => $reter && $c->nf_tomador && $c->nf_iss_retido && ! $outro,
+            'federal' => $comTomador && $c->nf_retem_federal,
+            'nf_documento' => $outro ? Documento::formatar($c->nf_documento) : null, 'nf_nome' => $outro ? $c->nf_nome : null];
     }
 
     /**
@@ -350,7 +375,7 @@ class NfseController extends Controller
             $voltar = '/notas-fiscais?mes='.$this->mes($r);
             $consulta = Notas::semNotaDasCobrancas($cobs->pluck('id'));
         }
-        $ordens = $consulta->with('cliente:id,nome,documento,cidade,cep,logradouro,bairro,cidade_ibge,cidade_ibge_cep,nf_tomador,nf_iss_retido,nf_retem_federal', 'estadia:id,numero,numero_impresso')
+        $ordens = $consulta->with('cliente:id,nome,documento,cidade,cep,logradouro,bairro,cidade_ibge,cidade_ibge_cep,nf_tomador,nf_documento,nf_nome,nf_iss_retido,nf_retem_federal', 'estadia:id,numero,numero_impresso')
             ->orderBy('data')->orderBy('id')->get()->groupBy('cliente_id');
         if ($ordens->isEmpty()) {
             return redirect($voltar)->with('aviso', $porOrdens ? 'Esses clientes não têm serviço sem nota no período.' : 'Os serviços dessas cobranças já estão em nota.');
@@ -405,11 +430,27 @@ class NfseController extends Controller
             return response()->json(['situacao' => 'erro', 'mensagem' => $e->getMessage()], 422);
         }
 
-        return response()->json(['situacao' => $n->situacao, 'id' => $n->id, 'numero' => $n->numero_nfse, 'mensagem' => match ($n->situacao) {
+        return response()->json(['situacao' => $n->situacao, 'id' => $n->id, 'numero' => $n->numero_nfse] + $this->retencao($n) + ['mensagem' => match ($n->situacao) {
             'emitida' => 'NFS-e '.($n->numero_nfse ?? '').' emitida'.($n->ambiente === 'restrita' ? ' (teste)' : ''),
             'enviando' => $n->mensagem,
             default => 'Rejeitada: '.$n->mensagem,
         }]);
+    }
+
+    /**
+     * Imposto retido da nota emitida: o crédito que entrou na conta do cliente e as cobranças já emitidas com os serviços
+     * dela, que ficaram sem o desconto (em aberto: refazer; com algo pago: o desconto entra na próxima).
+     */
+    private function retencao(Nfse $n): array
+    {
+        $credito = $n->situacao === 'emitida' ? Notas::creditoRetencao($n) : null;
+        if (! $credito) {
+            return [];
+        }
+        $cobs = Cobranca::whereIn('id', OrdemServico::where('nfse_id', $n->id)->whereNotNull('cobranca_id')->select('cobranca_id'))
+            ->whereIn('situacao', ['aberta', 'parcial'])->orderBy('numero')->get(['id', 'numero', 'situacao']);
+
+        return ['retencao' => (float) $credito->valor, 'refazer' => $cobs->map(fn ($c) => ['id' => $c->id, 'numero' => $c->numero, 'pode' => $c->situacao === 'aberta'])->values()];
     }
 
     public function conferir(Nfse $nota): RedirectResponse
@@ -444,15 +485,9 @@ class NfseController extends Controller
         return response($xml, 200, ['Content-Type' => 'application/xml', 'Content-Disposition' => 'attachment; filename="'.($nota->chave_acesso ?: $nota->id_dps).'.xml"']);
     }
 
-    public function pdf(Nfse $nota): HttpResponse|RedirectResponse
+    /** DANFSe para imprimir ou salvar em PDF, montado do XML guardado (a API de DANFSe do ADN foi suspensa pela NT 008) */
+    public function pdf(Nfse $nota): Response
     {
-        abort_unless($nota->chave_acesso, 404);
-        try {
-            $pdf = (new SefinNacional(ConfigNfse::integracao()))->danfse($nota->chave_acesso);
-        } catch (\RuntimeException $e) {
-            return back()->with('erro', $e->getMessage());
-        }
-
-        return response($pdf, 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'inline; filename="nfse-'.($nota->numero_nfse ?: $nota->id).'.pdf"']);
+        return Inertia::render('NotasFiscais/Danfse', ['danfse' => Danfse::dados($nota)]);
     }
 }

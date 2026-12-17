@@ -118,6 +118,28 @@ class PatioTest extends TestCase
         $this->assertSame('cancelada', $e3->fresh()->situacao);
     }
 
+    /** carro saiu e pagou, mas ninguém deu a saída; no dia seguinte a gestão encerra com a hora real e dá a baixa */
+    public function test_encerrar_esquecida_que_ja_pagou(): void
+    {
+        $adm = $this->actingAs($this->a->admin);
+        Carbon::setTestNow('2026-11-10 08:00:00');
+        $adm->post('/estadias', ['placa' => 'PAG1A11', 'tipo_veiculo_id' => $this->a->tipo->id])->assertSessionHasNoErrors();
+        $e = Estadia::firstOrFail();
+        Carbon::setTestNow('2026-11-11 09:00:00');
+
+        $adm->post("/patio/estadias/{$e->id}/encerrar", ['saida' => '2026-11-10 10:00', 'como' => 'pago', 'motivo' => 'pagou e saiu'])->assertSessionHasErrors('forma_pagamento_id');
+        $forma = \App\Models\FormaPagamento::firstOrFail();
+        $adm->post("/patio/estadias/{$e->id}/encerrar", ['saida' => '2026-11-10 10:00', 'como' => 'pago', 'forma_pagamento_id' => $forma->id, 'motivo' => 'pagou e saiu'])
+            ->assertSessionHasNoErrors()->assertSessionHas('sucesso');
+        $e->refresh();
+        // vale o valor até a hora real (2h = R$ 20), não até hoje
+        $this->assertSame(['finalizada', 'pago', '20.00', '20.00'], [$e->situacao, $e->destino, $e->valor_calculado, $e->valor_cliente]);
+        $o = OrdemServico::findOrFail($e->ordem_id);
+        $this->assertSame(['paga', '2026-11-10'], [$o->situacao, $o->data->toDateString()]);
+        $this->assertSame('20.00', (string) \App\Models\Pagamento::firstOrFail()->valor);
+        $this->assertStringContainsString('pagou e saiu', $e->observacao);
+    }
+
     public function test_correcoes_da_lavagem_e_permissao(): void
     {
         $l = $this->lavagem('LAV1A11');

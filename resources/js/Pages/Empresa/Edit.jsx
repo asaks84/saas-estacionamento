@@ -37,6 +37,9 @@ function PadroesMensalidade({ config }) {
                             onChange={(v) => setData('pausa_taxa_valor', v)} ajuda="Sugestão ao pausar; 0 = pausa grátis." />
                     </div>
                 </div>
+                <Campo rotulo="Recadastro mais barato (dias)" type="number" min="0" max="365" value={data.mensalidade_recadastro_dias} erro={errors.mensalidade_recadastro_dias}
+                    onChange={(e) => setData('mensalidade_recadastro_dias', e.target.value)}
+                    ajuda="Mensalidade nova com valor menor que uma encerrada nesses dias (mesmo veículo ou cliente) precisa da permissão de mudar o valor da mensalidade. 0 = não confere." />
             </div>
             <div className="card-footer bg-transparent d-flex justify-content-end p-3">
                 <button type="submit" className="btn btn-primary" disabled={processing}>Salvar</button>

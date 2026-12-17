@@ -4,14 +4,18 @@ namespace App\Modulos\Estacionamento;
 
 use App\Models\Aparelho;
 use App\Models\Cliente;
+use App\Models\ContratoServico;
 use App\Models\OrdemServico;
 use App\Models\PdvAcao;
 use App\Models\Usuario;
 use App\Modulos\Estacionamento\Models\Convenio;
 use App\Modulos\Estacionamento\Models\Estadia;
+use App\Modulos\Estacionamento\Models\Modalidade;
 use App\Modulos\Estacionamento\Servicos\Convenios;
 use App\Modulos\Estacionamento\Servicos\EtapasLavagem;
 use App\Modulos\Estacionamento\Servicos\Pdv\EstadiasSemInternet;
+use App\Modulos\Estacionamento\Servicos\ValetContrato;
+use App\Servicos\Pdv\Caixas;
 use App\Modulos\Modulo;
 use App\Support\Placa;
 use Illuminate\Support\Carbon;
@@ -90,11 +94,29 @@ class EstacionamentoServiceProvider extends Modulo
         ];
     }
 
+    public function contratoServico(ContratoServico $c): array
+    {
+        return ValetContrato::tela($c);
+    }
+
+    public function contratoServicoAlterado(ContratoServico $c): void
+    {
+        ValetContrato::contratoAlterado($c);
+    }
+
+    /** modos do aparelho: os valets (modalidades que pedem o identificador); "Só Valet X" em Configurações › Aparelhos */
+    public function modosPdv(): array
+    {
+        return Modalidade::where('pede_identificador', true)->ordenadas()->get(['id', 'nome', 'ativa'])
+            ->map(fn (Modalidade $m) => ['id' => $m->id, 'nome' => $m->nome, 'ativa' => (bool) $m->ativa])->all();
+    }
+
     /** Início do PDV: carros no pátio e lavagens em andamento */
     public function pdvInicio(): array
     {
         return [
-            'patio' => Estadia::where('situacao', 'patio')->count(),
+            // modo valet: só os carros do valet
+            'patio' => Estadia::where('situacao', 'patio')->when(Caixas::modalidadeDoAparelho(), fn ($q, $m) => $q->where('modalidade_id', $m))->count(),
             'lavagens' => OrdemServico::where('tipo', 'servico')->whereNull('principal_id')->whereNotNull('etapa')
                 ->where('situacao', '<>', 'cancelada')->where('etapa', '<>', EtapasLavagem::ULTIMA)->count(),
         ];

@@ -22,6 +22,11 @@ class DespesaRecorrente extends Modelo
         return $this->belongsTo(Fornecedor::class);
     }
 
+    public function funcionario(): BelongsTo
+    {
+        return $this->belongsTo(Funcionario::class);
+    }
+
     public function conta(): BelongsTo
     {
         return $this->belongsTo(PlanoConta::class, 'conta_id');

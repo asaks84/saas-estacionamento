@@ -31,8 +31,8 @@ class MensalistasTest extends TestCase
         $adm->get('/clientes/mensalistas')->assertOk()->assertInertia(fn ($p) => $p->component('Clientes/Mensalistas')
             ->where('controle.carro.Diurno.qtd', 1)->where('controle.carro.Diurno.valor', 200)
             ->where('controle.moto.Noturno.qtd', 1)->where('receita', true)->has('lista', 2)
-            // a moto foi cadastrada só no ERP: marcada e somada à parte (explica a diferença com o sistema atual)
-            ->where('so_erp.qtd', 1)->where('so_erp.valor', 90)->where('lista.0.so_erp', false)->where('lista.1.so_erp', true));
+            // sem comparação com o sistema antigo (a virada já foi feita)
+            ->missing('so_erp')->missing('lista.0.so_erp'));
         $adm->get('/clientes/mensalistas?tipos[]='.$a->moto->id)->assertInertia(fn ($p) => $p->has('lista', 1)->where('lista.0.cliente', 'BRUNO'));
         $this->assertStringContainsString('ANA', $adm->get('/clientes/mensalistas?csv=1')->streamedContent());
 

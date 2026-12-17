@@ -7,6 +7,7 @@ use App\Models\Despesa;
 use App\Models\DespesaRecorrente;
 use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
+use App\Models\Funcionario;
 use App\Support\Atividades;
 use App\Support\Formato;
 use Carbon\Carbon;
@@ -21,9 +22,16 @@ use Illuminate\Validation\ValidationException;
  * Contas a pagar: lançar (com parcelas), alterar enquanto está a pagar, pagar (com o valor de fato,
  * a forma e a conta de onde saiu), desfazer pagamento e cancelar. Nada é apagado.
  * Contas fixas (recorrentes) geram uma conta por mês, até o mês seguinte ao atual.
+ * Conta do grupo Pessoal pode levar o funcionário (benefício, adiantamento...); nas outras ele não fica.
  */
 class Despesas
 {
+    /** tipos aceitos de comprovante (o arquivo é aberto na tela; só PDF e imagem) */
+    public const EXTENSOES_COMPROVANTE = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+
+    /** tipo de cada extensão, para abrir o comprovante sempre como PDF ou imagem */
+    public const TIPOS_COMPROVANTE = ['pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
+
     private static function erro(string $campo, string $msg): never
     {
         throw ValidationException::withMessages([$campo => $msg]);
@@ -39,18 +47,40 @@ class Despesas
         }
     }
 
-    private static function guardarComprovante(?UploadedFile $f): ?array
+    /**
+     * Funcionário a gravar na conta (ou na conta fixa): só em conta do grupo Pessoal; em outra conta
+     * fica vazio. Funcionário de outra empresa não é encontrado.
+     */
+    public static function funcionarioDaConta(mixed $funcionarioId, int $contaId): ?int
+    {
+        if (empty($funcionarioId) || ! in_array($contaId, PlanoContas::dePessoal(), true)) {
+            return null;
+        }
+        if (! Funcionario::find($funcionarioId)) {
+            self::erro('funcionario_id', 'Funcionário não encontrado.');
+        }
+
+        return (int) $funcionarioId;
+    }
+
+    /** guarda o arquivo e devolve as colunas: "comprovante" (documento da conta) ou "comprovante_pagamento" */
+    private static function guardarComprovante(?UploadedFile $f, string $coluna = 'comprovante'): ?array
     {
         if (! $f) {
             return null;
         }
-        $caminho = $f->storeAs('comprovantes/'.now()->format('Y/m'), Str::uuid().'.'.strtolower($f->getClientOriginalExtension() ?: 'pdf'), 'local');
+        // extensão pelo conteúdo (a validação "mimes" olha o conteúdo, não o nome): um PDF chamado x.html vira .pdf
+        $ext = $f->guessExtension();
+        if (! in_array($ext, self::EXTENSOES_COMPROVANTE, true)) {
+            self::erro('comprovante', 'Comprovante em PDF ou imagem (JPG, PNG).');
+        }
+        $caminho = $f->storeAs('comprovantes/'.now()->format('Y/m'), Str::uuid().'.'.($ext === 'jpeg' ? 'jpg' : $ext), 'local');
 
-        return ['comprovante' => $caminho, 'comprovante_nome' => mb_substr($f->getClientOriginalName(), 0, 150)];
+        return [$coluna => $caminho, $coluna.'_nome' => mb_substr($f->getClientOriginalName(), 0, 150)];
     }
 
     /**
-     * $d: descricao, fornecedor_id, conta_id, competencia (Y-m), vencimento, valor, parcelas,
+     * $d: descricao, fornecedor_id, funcionario_id, conta_id, competencia (Y-m), vencimento, valor, parcelas,
      * observacao; pago (bool) + pago_em, forma_pagamento_id, conta_financeira_id. Devolve as contas criadas.
      *
      * @return Despesa[]
@@ -63,9 +93,10 @@ class Despesas
         $base = floor($total / $parcelas * 100) / 100;
         $venc = Carbon::parse($d['vencimento']);
         $comp = Carbon::createFromFormat('Y-m', $d['competencia'] ?? $venc->format('Y-m'))->startOfMonth();
+        $funcionario = self::funcionarioDaConta($d['funcionario_id'] ?? null, (int) $d['conta_id']);
         $arquivo = self::guardarComprovante($comprovante);
 
-        $criadas = DB::transaction(function () use ($d, $parcelas, $total, $base, $venc, $comp, $arquivo) {
+        $criadas = DB::transaction(function () use ($d, $parcelas, $total, $base, $venc, $comp, $arquivo, $funcionario) {
             $grupo = $parcelas > 1 ? (string) Str::uuid() : null;
             $lista = [];
             for ($i = 0; $i < $parcelas; $i++) {
@@ -73,6 +104,7 @@ class Despesas
                 $lista[] = Despesa::create([
                     'unidade_id' => Ordens::unidadePadrao(),
                     'fornecedor_id' => $d['fornecedor_id'] ?? null,
+                    'funcionario_id' => $funcionario,
                     'conta_id' => $d['conta_id'],
                     'descricao' => mb_substr(trim($d['descricao']), 0, 120),
                     'competencia' => $comp->copy()->addMonthsNoOverflow($i),
@@ -104,10 +136,11 @@ class Despesas
             self::erro('valor', 'Esta conta é de uma fatura de cartão: o valor vem das compras da fatura (Contas a pagar › Cartões).');
         }
         self::validarRefs($d);
+        $funcionario = self::funcionarioDaConta($d['funcionario_id'] ?? null, (int) $d['conta_id']);
         $antes = Formato::moeda($x->valor).' venc. '.$x->vencimento->format('d/m/Y');
         $arquivo = self::guardarComprovante($comprovante);
         $x->update([
-            'fornecedor_id' => $d['fornecedor_id'] ?? null, 'conta_id' => $d['conta_id'],
+            'fornecedor_id' => $d['fornecedor_id'] ?? null, 'funcionario_id' => $funcionario, 'conta_id' => $d['conta_id'],
             'descricao' => mb_substr(trim($d['descricao']), 0, 120),
             'competencia' => Carbon::createFromFormat('Y-m', $d['competencia'])->startOfMonth(),
             'vencimento' => $d['vencimento'], 'valor' => round((float) $d['valor'], 2),
@@ -138,7 +171,7 @@ class Despesas
         if ($valor <= 0) {
             self::erro('valor_pago', 'Informe o valor pago.');
         }
-        $arquivo = self::guardarComprovante($comprovante);
+        $arquivo = self::guardarComprovante($comprovante, 'comprovante_pagamento');
         $x->update(['situacao' => 'paga', 'pago_em' => $quando->toDateString(), 'valor_pago' => $valor,
             'forma_pagamento_id' => $forma->id, 'conta_financeira_id' => $conta->id, 'pago_por' => Auth::id()] + ($arquivo ?? []));
         Atividades::registrar('despesa_paga', $x->descricao.' · '.Formato::moeda($valor).' em '.$quando->format('d/m/Y').' ('.$forma->nome.')');
@@ -151,7 +184,7 @@ class Despesas
         }
         $antes = Formato::moeda($x->valor_pago).' em '.$x->pago_em->format('d/m/Y');
         $x->update(['situacao' => 'aberta', 'pago_em' => null, 'valor_pago' => null, 'forma_pagamento_id' => null,
-            'conta_financeira_id' => null, 'pago_por' => null]);
+            'conta_financeira_id' => null, 'pago_por' => null, 'comprovante_pagamento' => null, 'comprovante_pagamento_nome' => null]);
         Atividades::registrar('despesa_pagamento_desfeito', $x->descricao.' · '.$antes.' ('.$motivo.')');
     }
 
@@ -189,7 +222,7 @@ class Despesas
                 $venc = $mes->copy()->day(min($r->dia_vencimento, $mes->daysInMonth));
                 Despesa::create([
                     'unidade_id' => $r->unidade_id ?? Ordens::unidadePadrao(), 'fornecedor_id' => $r->fornecedor_id,
-                    'conta_id' => $r->conta_id, 'recorrente_id' => $r->id, 'descricao' => $r->descricao,
+                    'funcionario_id' => $r->funcionario_id, 'conta_id' => $r->conta_id, 'recorrente_id' => $r->id, 'descricao' => $r->descricao,
                     'competencia' => $mes->copy(), 'vencimento' => $venc, 'valor' => $r->valor,
                 ]);
                 $n++;

@@ -39,6 +39,7 @@ class OrdemServico extends Modelo
         'mensalidade' => 'Mensalidade',
         'servico' => 'Lavagem/serviço',
         'estadia' => 'Estadia',
+        'contrato' => 'Contrato de serviço',
         'debito' => 'Débito',
         'credito' => 'Crédito',
     ];
@@ -57,6 +58,12 @@ class OrdemServico extends Modelo
     public function cliente(): BelongsTo
     {
         return $this->belongsTo(Cliente::class);
+    }
+
+    /** contrato de serviço fixo que gerou a ordem (tipo "contrato") */
+    public function contratoServico(): BelongsTo
+    {
+        return $this->belongsTo(ContratoServico::class, 'contrato_servico_id');
     }
 
     public function nfse(): BelongsTo

@@ -46,7 +46,7 @@ class TelasDinheiroTest extends TestCase
         $cob = \App\Servicos\Cobrancas::emitir($this->x->cliente, now()->format('Y-m'));
         $c = $this->x->cliente->id;
         foreach (['/', "/clientes/{$c}", "/clientes/{$c}/receber", "/clientes/{$c}/lancar", "/clientes/{$c}/extrato", '/ordens', '/mensalidades/gerar',
-            '/cobrancas', '/cobrancas/gerar', "/cobrancas/{$cob->id}", "/cobrancas/imprimir?ids[]={$cob->id}", '/contas/abertas', '/relatorios/recebimentos',
+            '/cobrancas', '/cobrancas/impressao', '/cobrancas/gerar', "/cobrancas/{$cob->id}", "/cobrancas/imprimir?ids[]={$cob->id}", '/contas/abertas', '/relatorios/recebimentos',
             '/extrato', '/configuracoes/pagamentos', '/empresa'] as $url) {
             $this->actingAs($this->a->admin)->get($url)->assertOk();
         }
@@ -115,6 +115,35 @@ class TelasDinheiroTest extends TestCase
             'linhas' => [['indice' => 0, 'cliente_id' => $this->x->cliente->id, 'modo' => 'tudo', 'sobra' => 'credito']],
         ]);
         $this->assertSame(1, Pagamento::count());
+    }
+
+    public function test_extrato_dois_pix_baixam_cada_um_a_sua_conta(): void
+    {
+        $this->x->cliente->update(['nome' => 'JOAO DA SILVA', 'documento' => '52998224725']);
+        $mensalidade = $this->ordem(280);
+        $lavagem = $this->ordem(50);
+        $outra = $this->ordem(30);
+        $linha = fn ($valor, $id) => now()->format('d/m/Y').";Transferência recebida pelo Pix - JOAO DA SILVA - •••.982.247-•• - BANCO (0001) Agência: 1 Conta: 123-4;{$valor};{$id}\n";
+        $arquivo = UploadedFile::fake()->createWithContent('extrato.csv', "Data;Descrição;Valor;Identificador\n".$linha('280,00', 'P1').$linha('50,00', 'P2'));
+        $token = basename($this->actingAs($this->a->admin)->post('/extrato', ['arquivo' => $arquivo])->headers->get('Location'));
+
+        $hoje = now()->toDateString();
+        $this->actingAs($this->a->admin)->get("/extrato/conferir/{$token}")->assertOk()
+            ->assertInertia(fn ($p) => $p->has("clientes.{$this->x->cliente->id}.ordens", 3)->has("clientes.{$this->x->cliente->id}.pontualidade.{$hoje}"));
+        // cliente escolhido na tela: o desconto de pontualidade vem pelos dias dos Pix do arquivo
+        $this->assertArrayHasKey($hoje, $this->actingAs($this->a->admin)->getJson("/extrato/cliente/{$this->x->cliente->id}?token={$token}")->assertOk()->json('pontualidade'));
+
+        $this->actingAs($this->a->admin)->post('/extrato/confirmar', [
+            'token' => $token, 'forma_pagamento_id' => FormaPagamento::where('tipo', 'pix')->value('id'),
+            'linhas' => [
+                ['indice' => 0, 'cliente_id' => $this->x->cliente->id, 'modo' => 'parcial', 'ordens' => [$mensalidade->id], 'sobra' => '', 'falta' => ''],
+                ['indice' => 1, 'cliente_id' => $this->x->cliente->id, 'modo' => 'parcial', 'ordens' => [$lavagem->id], 'sobra' => '', 'falta' => ''],
+            ],
+        ])->assertRedirect();
+
+        $this->assertSame([280.0, 50.0], Pagamento::orderBy('id')->get()->map(fn ($p) => (float) $p->valor)->all());
+        $this->assertSame([$outra->id], OrdemServico::abertas()->pluck('id')->all());
+        $this->assertSame(0, OrdemServico::whereIn('tipo', ['debito', 'credito'])->count());
     }
 
     public function test_formas_de_pagamento_nas_configuracoes(): void

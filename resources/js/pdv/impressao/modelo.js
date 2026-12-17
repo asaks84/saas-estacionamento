@@ -14,9 +14,10 @@ export { moeda }
 const semHttp = (u) => String(u || '').replace(/^https?:\/\//, '')
 const quando = (s) => (s || '').split(' ').map((p, i) => (i ? p : p.includes('-') ? p.split('-').reverse().join('/') : p)).join(' ')
 
-// três papéis: o ticket (estadia e lavagem), o recibo (todo pagamento) e o fechamento do caixa
+// quatro papéis: o ticket (estadia e lavagem), o ticket do valet, o recibo (todo pagamento) e o fechamento do caixa
 export const PAPEIS = [
     { chave: 'ticket', nome: 'Ticket de entrada', ajuda: 'Estadia e lavagem' },
+    { chave: 'ticket_valet', nome: 'Ticket do valet', ajuda: 'Entrada das modalidades que pedem o identificador (a tag colocada no carro)' },
     { chave: 'recibo', nome: 'Recibo de pagamento', ajuda: 'Estadia, lavagem, contas de cliente: todo pagamento' },
     { chave: 'fechamento', nome: 'Fechamento do caixa', ajuda: 'Resumo impresso ao fechar o caixa' },
 ]
@@ -37,8 +38,9 @@ const CAMPOS = {
     telefone: ['Telefone', 'Da unidade ou da empresa', (d) => (d.empresa?.telefone ? [{ a: d.empresa.telefone }] : [])],
     titulo: ['Título', 'Recibo, fechamento…', (d) => (d.titulo ? [{ a: d.titulo }] : [])],
     numero: ['Número do ticket', 'Dado do ticket', (d) => [{ a: `Nº ${d.numero}` }]],
+    identificador: ['Identificador', 'A tag colocada no carro (valet)', (d) => (d.identificador ? [{ a: `TAG ${d.identificador}` }] : [])],
     servico: ['Serviço', 'Estadia, diária ou lavagem', (d) => (d.servico ? [{ a: String(d.servico).toUpperCase() }] : [])],
-    placa: ['Placa e modelo', 'Dado do veículo', (d) => [{ a: 'Placa', b: (d.placa || '') + (d.modelo ? ` - ${d.modelo}` : '') }]],
+    placa: ['Placa e modelo', 'Dado do veículo', (d) => (d.placa || d.modelo ? [{ a: 'Placa', b: (d.placa || '') + (d.modelo ? ` - ${d.modelo}` : '') }] : [])],
     tamanho: ['Tamanho', 'Dado do veículo', (d) => (d.tamanho ? [{ a: 'Tamanho', b: d.tamanho }] : [])],
     entrada: ['Entrada', 'Data e hora', (d) => (d.entrada ? [{ a: 'Entrada', b: d.entrada }] : [])],
     saida: ['Saída / entrega', 'Data e hora', (d) => (d.saida ? [{ a: d.rotuloSaida || 'Saída', b: d.saida }] : [])],
@@ -66,6 +68,7 @@ const CABECALHO = ['logo', 'nome', 'cnpj', 'endereco', 'telefone']
 /** chaves aceitas em cada papel (além de espaço, linha e texto) */
 export const CAMPOS_DO_PAPEL = {
     ticket: [...CABECALHO, 'numero', 'servico', 'placa', 'tamanho', 'entrada', 'pago_entrada', 'qr', 'link', 'carimbo'],
+    ticket_valet: [...CABECALHO, 'identificador', 'numero', 'servico', 'placa', 'tamanho', 'entrada', 'pago_entrada', 'qr', 'link', 'carimbo'],
     recibo: [...CABECALHO, 'titulo', 'cliente', 'data', 'placa', 'tamanho', 'entrada', 'saida', 'tempo', 'itens', 'pago', 'na_conta'],
     fechamento: [...CABECALHO, 'titulo', 'periodo', 'por_servico', 'por_forma', 'dinheiro', 'movimentos', 'assinatura'],
 }
@@ -82,6 +85,8 @@ const topoCurto = () => [C('logo', { on: false }), C('nome', { neg: true }), C('
 export const PADRAO = {
     ticket: [...topo(), HR(), C('numero', { neg: true, gra: true }), C('servico', { neg: true }), ESP(), L('placa', { neg: true }), L('tamanho'), L('entrada'), L('pago_entrada'),
         ESP(), C('qr', { tam: 'M' }), C('link'), HR(), L('texto', { al: 'e', txt: 'Carimbo do convênio:' }), L('carimbo'), T('Apresente este ticket na saída.')],
+    ticket_valet: [...topoCurto(), HR(), C('identificador', { neg: true, gra: true }), C('servico', { neg: true }), ESP(), L('placa'), L('entrada'), L('pago_entrada'), L('numero'),
+        ESP(), C('qr', { tam: 'M' }), HR(), T('Apresente este ticket para retirar o veículo.')],
     recibo: [...topoCurto(), HR(), C('titulo', { neg: true }), L('cliente'), L('data'), L('placa'), L('tamanho'), L('entrada'), L('saida'), L('tempo'), HR(), L('itens'), HR(),
         L('pago', { neg: true }), L('na_conta'), HR(), T('Obrigado pela preferência!')],
     fechamento: [...topoCurto(), HR(), C('titulo', { neg: true }), L('periodo'), HR(), L('por_servico'), HR(), L('por_forma'), HR(), L('dinheiro'), L('movimentos'), HR(), L('assinatura')],
@@ -213,6 +218,7 @@ export function exemplo(papel, empresa) {
     const base = { empresa: e, numero: '000215', placa: 'ASD1A23', modelo: 'Gol branco', tamanho: 'Médio', entrada: '19/11/2026 08:12', link: 'https://erp.localestacionamento.com.br/t/exemplo' }
     switch (papel) {
         case 'ticket': return { ...base, servico: 'Diária 12h', pago: { valor: 60, forma: 'Pix' } }
+        case 'ticket_valet': return { ...base, identificador: '200', placa: null, modelo: null, tamanho: null, servico: 'VALET · RESTAURANTE MAR AZUL', pago: { valor: 25, forma: 'Pix' } }
         // exemplo com quase tudo: cada pagamento real só mostra o que tem (conta de cliente não tem placa, estadia não tem cliente…)
         case 'recibo': return { ...base, titulo: 'RECIBO · Nº 000215', cliente: 'João da Silva', saida: '19/11/2026 10:22', tempo: '2h10',
             itens: [{ descricao: 'Estadia', valor: 20 }, { descricao: 'Lavagem simples', valor: 40 }, { descricao: 'Convênio Padaria', texto: `-${moeda(5)}` }],

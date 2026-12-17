@@ -4,7 +4,7 @@ import TituloPagina from '../../Components/TituloPagina'
 import Campo from '../../Components/Campo'
 import Confirmar from '../../Components/Confirmar'
 
-export default function NivelForm({ nivel, catalogo }) {
+export default function NivelForm({ nivel, catalogo, so_acesso_total: soAcessoTotal = [] }) {
     const novo = !nivel
     const fixo = !!nivel?.fixo
     const [confirmar, setConfirmar] = useState(false)
@@ -57,6 +57,13 @@ export default function NivelForm({ nivel, catalogo }) {
                                 ))}
                             </fieldset>
                         ))}
+                        {soAcessoTotal.length > 0 && (
+                            <div className="col-12">
+                                <div className="alert aviso-neutro small mb-0">
+                                    {soAcessoTotal.join(' e ')}: só o nível de acesso total. Quem tem essas permissões consegue dar a si mesmo todas as outras, por isso não podem ser dadas a outro nível.
+                                </div>
+                            </div>
+                        )}
                         </div>
                     )}
                     {errors.permissoes && <div className="text-danger small">{errors.permissoes}</div>}

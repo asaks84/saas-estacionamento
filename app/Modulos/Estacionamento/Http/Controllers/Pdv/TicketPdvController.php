@@ -3,6 +3,8 @@
 namespace App\Modulos\Estacionamento\Http\Controllers\Pdv;
 
 use App\Http\Controllers\Controller;
+use App\Modulos\Estacionamento\Models\Estadia;
+use App\Servicos\Pdv\Caixas;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -22,6 +24,15 @@ class TicketPdvController extends Controller
             $x = $e->getData(true)['estadia'];
             $achados[] = ['tipo' => 'estadia', 'id' => $x['id'], 'numero' => $x['numero'], 'placa' => $x['rotulo'], 'detalhe' => 'Estadia · entrou '.substr((string) $x['entrada'], 11, 5)];
         }
+        // o mesmo texto pode ser o número de um ticket e o identificador (tag) de um carro do valet: mostra os dois
+        $idf = Estadia::normalizarIdentificador(trim((string) $r->query('q')));
+        if ($idf && ! Caixas::modalidadeDoAparelho()) {
+            Estadia::with('modalidade:id,nome')->where('situacao', 'patio')->where('identificador', $idf)->whereNotIn('id', array_column($achados, 'id'))
+                ->orderByDesc('id')->limit(3)->get()
+                ->each(function (Estadia $x) use (&$achados) {
+                    $achados[] = ['tipo' => 'estadia', 'id' => $x->id, 'numero' => $x->numero, 'placa' => $x->rotulo(), 'detalhe' => $x->servico().' · entrou '.$x->entrada->format('H:i')];
+                });
+        }
         if ($l->status() === 200) {
             $x = $l->getData(true)['lavagem'];
             $achados[] = ['tipo' => 'lavagem', 'id' => $x['id'], 'numero' => $x['numero'], 'placa' => $x['placa'], 'detalhe' => 'Lavagem · '.($x['etapa_nome'] ?? '')];
@@ -30,7 +41,7 @@ class TicketPdvController extends Controller
             // estadia já finalizada/cancelada diz isso; senão, a mensagem geral
             $msg = $e->getData(true)['erro'] ?? '';
             if (! str_starts_with($msg, 'Este ticket')) {
-                $msg = 'Nenhum ticket aberto com esse QR, número ou placa.';
+                $msg = 'Nenhum ticket aberto com esse QR, número, placa ou tag.';
             }
 
             return response()->json(['erro' => $msg], 404);

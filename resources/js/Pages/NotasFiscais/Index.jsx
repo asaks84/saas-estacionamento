@@ -7,7 +7,7 @@ import Janela from '../../Components/Janela'
 import Campo from '../../Components/Campo'
 import CampoValor from '../../Components/CampoValor'
 import { moeda } from '../../lib/formato'
-import EscolhasNota from '../../Components/EscolhasNota'
+import EscolhasNota, { escInicial, paraEnvio } from '../../Components/EscolhasNota'
 import { avisar, postarJson } from '../../lib/json'
 
 const SELO = { emitida: 'selo-ok', enviando: 'selo-aviso', rejeitada: 'selo-erro', cancelada: '' }
@@ -106,12 +106,12 @@ function Avulsos({ avulsos, filtros, faltando, retFederal, aliquota }) {
 
 /** emissão de um serviço avulso: escolhas do cliente, ou CPF/CNPJ e nome digitados para quem não tem cadastro */
 function EmitirAvulso({ servico: o, faltando, retFederal, aliquota, onFechar }) {
-    const [esc, setEsc] = useState(o.cliente ? { identificar: o.cliente.identificar, retido: o.cliente.retido && o.cliente.pode_reter, retem_federal: retFederal > 0 && o.cliente.federal } : {})
+    const [esc, setEsc] = useState(o.cliente ? escInicial(o.cliente, retFederal) : {})
     const [avulso, setAvulso] = useState({ documento: '', nome: '' })
     const [estado, setEstado] = useState(null)
     const emitir = async () => {
         setEstado({ ocupado: true })
-        const r = await postarJson('/notas-fiscais/emitir', { ordens: [o.id], ...esc, avulso_documento: avulso.documento, avulso_nome: avulso.nome })
+        const r = await postarJson('/notas-fiscais/emitir', { ordens: [o.id], ...(o.cliente ? paraEnvio(esc) : { avulso_documento: avulso.documento, avulso_nome: avulso.nome }) })
         if (r.situacao === 'erro' || r.situacao === 'rejeitada') return setEstado({ erro: r.mensagem })
         onFechar()
         avisar(r.situacao === 'emitida' ? 'ok' : 'aviso', r.mensagem)
@@ -152,7 +152,7 @@ function Cobrancas({ cobrancas, comNota, filtros }) {
     const trocarMes = (mes) => router.get('/notas-fiscais', { aba: 'cobrancas', mes }, { preserveState: false, replace: true })
     const visiveis = useMemo(() => {
         const b = busca.trim().toLowerCase()
-        return b ? cobrancas.filter((c) => `${c.nome} ${c.documento || ''} ${c.numero}`.toLowerCase().includes(b)) : cobrancas
+        return b ? cobrancas.filter((c) => `${c.nome} ${c.fantasia || ''} ${c.documento || ''} ${c.numero}`.toLowerCase().includes(b)) : cobrancas
     }, [cobrancas, busca])
     const alternar = (id) => setMarcados((m) => { const n = new Set(m); n.has(id) ? n.delete(id) : n.add(id); return n })
     const todosVisiveis = visiveis.length > 0 && visiveis.every((c) => marcados.has(c.id))
@@ -290,8 +290,10 @@ function Resumo({ resumo, params }) {
 export default function NotasFiscais({ aba, cobrancas, comNota, clientes, avulsos, notas, filtros, resumo, faltando, ambiente, aliquotas, competenciaAtual, retFederal }) {
     const [cancelar, setCancelar] = useState(null)
     const aliquotaAtual = aliquotas.find((a) => a.competencia === competenciaAtual)
-    const paramsDa = (a) => ({ aba: a, ...(a === 'cobrancas' && { mes: filtros.mes }), ...(a === 'ordens' && { de: filtros.de, ate: filtros.ate }), ...(a === 'avulsos' && filtros.q && { q: filtros.q }) })
+    // De/Até de Ordens e de Notas são separados: trocar de aba não leva o período de uma para a outra
+    const paramsDa = (a) => ({ aba: a, ...(a === 'cobrancas' && { mes: filtros.mes }), ...(['ordens', 'notas'].includes(a) && a === aba && { de: filtros.de || undefined, ate: filtros.ate || undefined }), ...(a === 'avulsos' && filtros.q && { q: filtros.q }) })
     const irPara = (a) => router.get('/notas-fiscais', { ...paramsDa(a), competencia: resumo.competencia })
+    const filtrarNotas = (f) => router.get('/notas-fiscais', { aba: 'notas', competencia: resumo.competencia, de: filtros.de || undefined, ate: filtros.ate || undefined, ...f }, { preserveState: false, preserveScroll: true, replace: true })
     const abas = [['cobrancas', 'Cobranças'], ['ordens', 'Ordens de serviço'], ['avulsos', 'Avulsos'], ['notas', 'Notas']]
 
     return (
@@ -321,12 +323,17 @@ export default function NotasFiscais({ aba, cobrancas, comNota, clientes, avulso
 
             {aba === 'notas' && notas && (
                 <>
+                    <div className="row g-2 mb-1 align-items-start">
+                        <div className="col-6 col-md-3"><CampoData rotulo="De" value={filtros.de || ''} onChange={(v) => v !== (filtros.de || '') && filtrarNotas({ de: v || undefined })} /></div>
+                        <div className="col-6 col-md-3"><CampoData rotulo="Até" value={filtros.ate || ''} onChange={(v) => v !== (filtros.ate || '') && filtrarNotas({ ate: v || undefined })} /></div>
+                        {(filtros.de || filtros.ate) && <div className="col-md-auto"><button type="button" className="btn btn-link px-0 mt-md-2" onClick={() => filtrarNotas({ de: undefined, ate: undefined })}>Limpar período</button></div>}
+                    </div>
                     <div className="card">
                         <div className="table-responsive">
                             <table className="table align-middle mb-0">
                                 <thead><tr><th>Nota</th><th>Tomador</th><th className="text-end">Valor</th><th>Situação</th><th /></tr></thead>
                                 <tbody>
-                                    {notas.data.length === 0 && <tr><td colSpan="5" className="text-center text-muted py-4">Nenhuma nota ainda.</td></tr>}
+                                    {notas.data.length === 0 && <tr><td colSpan="5" className="text-center text-muted py-4">{filtros.de || filtros.ate ? 'Nenhuma nota no período.' : 'Nenhuma nota ainda.'}</td></tr>}
                                     {notas.data.map((n) => (
                                         <tr key={n.id} className={n.situacao === 'cancelada' ? 'text-muted' : undefined}>
                                             <td className="text-nowrap">

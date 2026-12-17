@@ -12,7 +12,7 @@
 - **Módulos por ramo:** Estacionamento (o atual), Agenda, Locação e outros que surgirem. Cada empresa assinante tem um ramo e os módulos que contratou. O menu e as rotas respeitam isso (ligar/desligar por empresa entra com o painel, Fase 2 do [plano](01-plano-comercializacao.md#fase-2--painel-da-plataforma-mínimo)).
 - **Cada produto com marca e domínio próprios** (ex.: um endereço para o estacionamento e outro para a agenda), todos apontando para o mesmo sistema. A marca, o logo e os termos da tela vêm da configuração do produto ou da empresa, nunca do código.
 - **Nada de repositório por produto.** As regras de dinheiro (ordem, cobrança, baixa, estorno, Inter, NFS-e) são a parte mais testada e mais sensível; com uma cópia por produto, cada correção teria que ser repetida em vários lugares.
-- **Sem ligação com o repositório de origem.** Este repositório não recebe mais correções pelo `upstream` (a reorganização das pastas tornou o merge inviável). Correção urgente que valha para os dois é feita nos dois. A migração do Local para dentro do SaaS (o Local como uma empresa daqui) fica sem prazo.
+- **Sem ligação com o repositório de origem.** Este repositório não recebe mais correções pelo `upstream` (a reorganização das pastas tornou o merge inviável). Correção urgente que valha para os dois é feita nos dois. Funcionalidade nova do Local que sirva ao SaaS é trazida à mão, adaptada aos módulos (decisão de 28/11/2026). A migração do Local para dentro do SaaS (o Local como uma empresa daqui) fica sem prazo.
 
 ## 2. Estrutura de pastas
 
@@ -27,11 +27,11 @@ app/
       rotas.php               telas da gestão (pátio, estadias, lavagens, convênios, tabelas de estadia, etapas)
       rotas-api.php           API do PDV para estadia, lavagem e ticket (/api/pdv/...)
       permissoes.php          patio_corrigir, convenios (entram nos grupos de config/permissoes.php)
-      Models/                 Estadia, Tarifa (+ faixas, pacotes), Convenio, ConvenioRegra, EtapaLavagem, OrdemEtapa
+      Models/                 Estadia, Tarifa (+ faixas, pacotes), Modalidade (de estadia), Convenio, ConvenioRegra, EtapaLavagem, OrdemEtapa
       Servicos/               Estadias, Tarifador, Tarifas (tabela vigente), Patio, Convenios, EtapasLavagem, Vendas,
-                              Pdv/Lavagens, Pdv/EstadiasSemInternet (pacote e ações de estadia do modo sem internet)
-      Http/Controllers/       Estadia, Lavagem, Patio, Convenio, Tarifa, EtapaLavagem; Pdv/ (EstadiaPdv, LavagemPdv, TicketPdv)
-      migrations/             (quando houver) tabelas novas do módulo
+                              Pdv/Lavagens, Pdv/EstadiasSemInternet (pacote e ações de estadia do modo sem internet), ValetContrato (valet do contrato de serviço)
+      Http/Controllers/       Estadia, Lavagem, Patio, Convenio, Tarifa, Modalidade, ValetContrato, EtapaLavagem; Pdv/ (EstadiaPdv, LavagemPdv, TicketPdv)
+      migrations/             tabelas novas do módulo (modalidades de estadia, tag e modo valet, valet do contrato: 2026_12_12 a 2026_12_15)
 config/modulos.php            módulos instalados
 resources/js/
   Pages/, Components/, lib/, pdv/      núcleo
@@ -64,7 +64,10 @@ tests/
 | `anonimizar` | LGPD: apagar dados nas tabelas do módulo | placa, celular e retirada das estadias; dados das ações do PDV |
 | `inicio` | dados a mais na tela Início | convênios a fechar |
 | `compartilhado` | dados para todas as telas (contadores) | pendências do PDV sem internet |
-| `pdvInicio` | números do Início do PDV | carros no pátio, lavagens em andamento |
+| `contratoServico` | dados a mais na tela do contrato de serviço | o valet do contrato e a tabela de preço do motorista |
+| `contratoServicoAlterado` | aviso de contrato alterado | contrato desativado desliga o valet |
+| `pdvInicio` | números do Início do PDV | carros no pátio (no modo valet, só os do valet), lavagens em andamento |
+| `modosPdv` | modos em que a gestão pode prender um aparelho (só faz aquilo, caixa próprio) | os valets (modalidades que pedem a tag) |
 | `pdvPacote` | modo sem internet: a parte do módulo na cópia do celular | tabelas de estadia, convênios, pátio, mensalistas, último ticket |
 | `pdvAcoes` | modo sem internet: ações que o módulo lança quando sobem | entrada e saída de estadia (e a conferência da saída enviada muito depois) |
 
@@ -79,7 +82,7 @@ O PDV (app do celular) é um só. A **base** fica no núcleo e vale para todos o
 
 | Lado | Base (núcleo) | O módulo fornece |
 |---|---|---|
-| Telas | `resources/js/pdv/App.jsx` monta o Início e abre a tela do módulo; `pdv/modulos.js` lista os módulos ligados (`eu.modulos`) | `pdv/index.jsx`: `MODULO`, `INICIO` (atalhos e cartões, com o número de cada um), `TELAS` (nomes que abre) e o componente `Telas` (navegação interna; volta ao Início por `onSair`) |
+| Telas | `resources/js/pdv/App.jsx` monta o Início e abre a tela do módulo; `pdv/modulos.js` lista os módulos ligados (`eu.modulos`) | `pdv/index.jsx`: `MODULO`, `INICIO` (atalhos e cartões, com o número de cada um; pode ser uma função do aparelho, para o modo dele), `TELAS` (nomes que abre) e o componente `Telas` (navegação interna; volta ao Início por `onSair`) |
 | Sem internet (celular) | `pdv/offline/local.js` responde `/eu`, `/inicio` e o PIN; `pdv/api.js` decide quando responder no celular e põe o código único; `pdv/offline/modulos.js` lista os módulos | `pdv/offline.js`: `ROTAS` e `responder()` (rotas que o celular responde sozinho), `ACOES` (ações que vão para a fila), `SO_LOCAL`, `preparar()`, `inicio()` e `DESCRICAO` (texto "funcionam sem internet") |
 | Sem internet (servidor) | `App\Servicos\Pdv\SemInternet` (pacote, sincronizar, pendências, `registrarNaHora`, `resolver`), modelo `App\Models\PdvAcao` | `pdvPacote()` e `pdvAcoes()` no provedor do módulo (no Estacionamento, `EstadiasSemInternet`) |
 | Início | `/api/pdv/inicio` devolve o caixa aberto | `pdvInicio()` com os números (ex.: carros no pátio) |
@@ -110,12 +113,19 @@ Ficou de fora da reorganização por mexer em dinheiro ou no PDV sem ganho imedi
 - **Preço de serviço:** `servico_precos.tipo_veiculo_id` é obrigatório. Vira opcional, ou dá lugar a uma "variação de preço" genérica (no estacionamento, o tipo de veículo; no salão, o profissional, a duração ou o porte).
 - **Mensalidade:** `mensalidades_contratos.veiculo_id` é obrigatório. Vira opcional, e o contrato passa a ser um plano ou assinatura do cliente.
 - **Ordem de serviço:** colunas `estadia_id` e `convenio_id`, e os vínculos `OrdemServico::estadia()` / `convenio()` e `Cliente::convenio()` apontando para modelos do módulo. A ficha do cliente (`ClienteController`, resumo do convênio) e a NFS-e (número do ticket) usam esses vínculos.
+- **Cobrança do mês e convênio (16/12/2026, vindo do ERP Local):** `Cobrancas::ordensDoMes()` (núcleo) deixa de fora da cobrança do mês a parte do convênio com fechamento semanal ou a cada X dias, consultando direto a tabela `convenios`. Passar a regra para o módulo (o núcleo pergunta por `Modulos` quais ordens esperam outra cobrança).
+- **DANFSe:** `Nfse\Danfse` só tem o nome dos municípios da Baixada Santista (como `Dps::MUNICIPIOS`); fora deles sai o código do IBGE. Para outras cidades, tabela do IBGE.
 - **Empresa:** ganha o campo de **ramo** (estacionamento, agenda, locação…), que define os módulos ligados e o modelo inicial (tipos, plano de contas, mensagens).
 
 **Telas**
 - `Inicio.jsx` desenha o bloco de convênios a fechar e `Clientes/DadosPessoais.jsx` o bloco de estadias (os dados já vêm do módulo; o desenho ainda está no núcleo).
 - Ficha do cliente, cadastro público e recadastro falam de veículo e placa.
 - **Termos da tela:** o [glossário](../00-glossario.md) ganha os termos por ramo (ex.: "pátio" e "veículo" só no estacionamento).
+
+**Valet (modo do aparelho e contrato de serviço, 28/11/2026)**
+- Colunas `aparelhos.modalidade_id` e `caixas.modalidade_id` (modo do aparelho e caixa próprio) apontam para `modalidades`, tabela do módulo; a migration que as cria está no módulo. O núcleo só lê o número (`Caixas::modalidadeDoAparelho`) e pergunta o nome aos módulos (`Modulos::modosPdv` / `modoPdv`).
+- `modalidades.contrato_servico_id` liga o valet (módulo) ao contrato de serviço (núcleo). A tela do contrato recebe os dados por `Modulos::contratoServico` e avisa mudanças por `Modulos::contratoServicoAlterado`, mas o **desenho** do bloco do valet ainda está em `Pages/ContratosServico/Show.jsx` (só aparece com o módulo ligado).
+- Papel "Ticket do valet" e o campo "identificador" no modelo de impressão do núcleo (item abaixo).
 
 **PDV (celular)**
 - Os tipos de papel e os campos do modelo de impressão (`pdv/impressao/modelo.js`: ticket, recibo com placa, entrada e saída) e o exemplo do editor ainda são do estacionamento. Cada módulo deve poder declarar os papéis dele.

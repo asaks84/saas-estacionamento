@@ -15,10 +15,13 @@ export default function RegrasBoletoCliente({ cliente, empresa }) {
     const [aberta, setAberta] = useState(false)
     const especificas = !!cliente.regras_boleto
     const valem = regrasDoCliente(empresa, cliente.regras_boleto)
-    const form = useForm({ ...valem, especificas })
-    const abrir = () => { form.setData({ ...valem, especificas }); form.clearErrors(); setAberta(true) }
-    const salvar = () => form.transform((d) => ({ ...d, particular: d.especificas ? TODOS : {} }))
-        .put(`/clientes/${cliente.id}/regras-boleto`, { preserveScroll: true, onSuccess: () => setAberta(false) })
+    const junto = !!cliente.boleto_com_cobranca
+    const form = useForm({ ...valem, especificas, boleto_com_cobranca: junto })
+    const abrir = () => { form.setData({ ...valem, especificas, boleto_com_cobranca: junto }); form.clearErrors(); setAberta(true) }
+    const salvar = () => {
+        form.transform((d) => ({ ...d, particular: d.especificas ? TODOS : {} }))
+        form.put(`/clientes/${cliente.id}/regras-boleto`, { preserveScroll: true, onSuccess: () => setAberta(false) })
+    }
 
     return (
         <div className="card mt-4">
@@ -29,12 +32,13 @@ export default function RegrasBoletoCliente({ cliente, empresa }) {
             </div>
             <ul className="list-group list-group-flush small">
                 {GRUPOS_BOLETO.map(([g]) => <li key={g} className="list-group-item bg-transparent">{textoRegra(g, valem)}</li>)}
+                <li className="list-group-item bg-transparent">Gerar boleto junto com a cobrança: <strong>{junto ? 'ativado' : 'desativado'}</strong></li>
             </ul>
 
             <Janela aberta={aberta} titulo={`Regras do boleto · ${cliente.nome}`} rotuloOk="Salvar" onFechar={() => setAberta(false)} onEnviar={salvar} ocupado={form.processing}>
                 <div className="d-flex flex-wrap gap-4 mb-3">
                     <div className="form-check">
-                        <input className="form-check-input" type="radio" name="rb-modo" id="rb-empresa" checked={!form.data.especificas} onChange={() => form.setData({ ...empresa, especificas: false })} />
+                        <input className="form-check-input" type="radio" name="rb-modo" id="rb-empresa" checked={!form.data.especificas} onChange={() => form.setData({ ...form.data, ...empresa, especificas: false })} />
                         <label className="form-check-label" htmlFor="rb-empresa">Regras da empresa</label>
                     </div>
                     <div className="form-check">
@@ -55,6 +59,11 @@ export default function RegrasBoletoCliente({ cliente, empresa }) {
                         <Campo rotulo="Baixa automática (dias depois do vencimento)" type="number" min="0" max="60" value={form.data.boleto_baixa_dias} onChange={(e) => form.setData('boleto_baixa_dias', e.target.value)} erro={form.errors.boleto_baixa_dias} />
                     </>
                 )}
+                <div className="form-check form-switch mt-3">
+                    <input className="form-check-input" type="checkbox" role="switch" id="rb-junto" checked={form.data.boleto_com_cobranca} onChange={(e) => form.setData('boleto_com_cobranca', e.target.checked)} />
+                    <label className="form-check-label" htmlFor="rb-junto">Gerar boleto junto com a cobrança</label>
+                    <div className="form-text">Desativado: a emissão em lote só emite a cobrança; o boleto é gerado na tela dela.</div>
+                </div>
             </Janela>
         </div>
     )

@@ -38,7 +38,7 @@ export default function Inicio({ aberto, recebido, anotacoes, pagar, inter_vence
                         <strong>Contas a pagar:</strong>{' '}
                         {[pagar.atrasadas.qtd && `${pagar.atrasadas.qtd} atrasada(s) (${moeda(pagar.atrasadas.valor)})`, pagar.hoje.qtd && `${pagar.hoje.qtd} vence(m) hoje (${moeda(pagar.hoje.valor)})`].filter(Boolean).join(' e ')}.
                     </span>
-                    <Link href={pagar.atrasadas.qtd ? '/pagar?estado=atrasadas' : '/pagar?estado=hoje'} className="btn btn-sm btn-outline-dark">Ver contas</Link>
+                    <Link href={pagar.atrasadas.qtd ? '/pagar?estado=atrasadas' : '/pagar?estado=hoje'} className="btn btn-sm btn-dark">Ver contas</Link>
                 </div>
             )}
 

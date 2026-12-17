@@ -123,6 +123,9 @@ class UsuarioController extends Controller
             $detalhe .= ' (senha trocada)';
         }
         Atividades::registrar('usuario_alterado', $detalhe);
+        if (! $usuario->operador_caixa) {
+            Pins::tirarOperador($usuario);
+        }
         if ($erro = $this->gravarPin($usuario, $dados['pin'] ?? null)) {
             return back()->withErrors(['pin' => $erro]);
         }
@@ -154,7 +157,14 @@ class UsuarioController extends Controller
         if (! $gestao) {
             unset($dados['senha']);
         }
-        $dados['operador_caixa'] = (bool) ($dados['operador_caixa'] ?? false);
+        // operador do PDV: só ele tem PIN; quem não entra na gestão precisa ser operador (senão não entra em lugar nenhum)
+        $dados['operador_caixa'] = (bool) ($dados['operador_caixa'] ?? ($usuario?->operador_caixa || ! $gestao || ! empty($dados['pin'])));
+        if (! $gestao && ! $dados['operador_caixa']) {
+            throw ValidationException::withMessages(['operador_caixa' => 'Quem não acessa a gestão precisa ser operador do PDV.']);
+        }
+        if (! $dados['operador_caixa']) {
+            unset($dados['pin']);
+        }
         $dados['ativo'] = (bool) ($dados['ativo'] ?? true);
 
         return $dados;

@@ -24,7 +24,7 @@ export default function ContasCliente({ cliente, abertas, total, cobrancas, paga
     function abrir(tipo, item = null) {
         form.clearErrors()
         if (tipo === 'alterar') form.setData({ valor: item.valor, vencimento: item.vencimento || '', descricao: item.descricao })
-        else if (tipo === 'cobranca') form.setData({ mes: mesAtual, vencimento: '', boleto: inter, regras: regrasSugerido, desconto: '', desconto_motivo: '' })
+        else if (tipo === 'cobranca') form.setData({ mes: mesAtual, vencimento: '', boleto: inter && !!cliente.boleto_com_cobranca, regras: regrasSugerido, desconto: '', desconto_motivo: '' })
         else if (tipo === 'estorno') form.setData({ valor: creditoEstornavel, estornado_em: hojeIso(), forma_pagamento_id: formasEstorno.find((f) => f.tipo === 'pix')?.id ?? formasEstorno[0]?.id ?? '', motivo: '' })
         else form.setData({ motivo: '' })
         setJanela({ tipo, item })

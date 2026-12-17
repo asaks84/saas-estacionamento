@@ -11,6 +11,8 @@ import { TopoEtapa, passoDe, useErro } from '@/pdv/visual'
  * 1. como fica (convênio; paga agora, na conta de ou mensalista; ticket perdido)
  * 2. forma de pagamento (ou o cliente da conta)
  * 3. dinheiro: valor recebido; confirmado, vai o PIN e aparece o troco com o recibo.
+ * Valet: carro a carro, o motorista paga, vai para a conta (no valet de contrato, já sugere o cliente do contrato)
+ * ou sai sem cobrança.
  */
 export default function EstadiaSaida({ eu, opcoes, id, onVoltar, onFeito }) {
     const { pedirPin } = usePin()
@@ -38,7 +40,7 @@ export default function EstadiaSaida({ eu, opcoes, id, onVoltar, onFeito }) {
             setDados(j)
             setErro(null)
             if (convenio === undefined) setConvenio(j.estadia.convenio?.id || '')
-            setContaDe((c) => c || j.estadia.cliente || null)
+            setContaDe((c) => c || j.estadia.cliente || j.estadia.conta_padrao || null)
         }).catch((e) => setErro(e.message))
     }, [id, convenio])
     // com o QR na tela o valor fica parado (o Pix é do valor exato)
@@ -81,7 +83,7 @@ export default function EstadiaSaida({ eu, opcoes, id, onVoltar, onFeito }) {
     }
 
     const { estadia: e, calculo: c } = dados
-    const aPagar = destino === 'mensalista' ? 0 : c.a_pagar
+    const aPagar = destino === 'mensalista' || destino === 'sem_cobranca' ? 0 : c.a_pagar
     const formaObj = opcoes.formas.find((f) => f.id === forma)
     const perdidoOk = !perdido || (retirada.nome.trim().length >= 3 && retirada.documento.trim().length >= 4)
     const valorRecebido = recebido || 0
@@ -123,7 +125,7 @@ export default function EstadiaSaida({ eu, opcoes, id, onVoltar, onFeito }) {
                 </div>
                 <div className="small text-muted">{[e.modelo, e.tipo, e.cliente?.nome].filter(Boolean).join(' · ')}{e.mensalista && <span className="selo selo-marca ms-1">Mensalista</span>}</div>
                 <div className="border rounded p-2 mt-2">
-                    <div className="d-flex justify-content-between small"><span>{e.diaria ? e.diaria.nome : 'Estadia'} (entrou {e.entrada.slice(11, 16)})</span><span>{moeda(c.valor)}</span></div>
+                    <div className="d-flex justify-content-between small"><span>{e.servico || (e.diaria ? e.diaria.nome : 'Estadia')} (entrou {e.entrada.slice(11, 16)})</span><span>{moeda(c.valor)}</span></div>
                     {c.convenio > 0 && <div className="d-flex justify-content-between small"><span>Convênio paga</span><span>-{moeda(c.convenio)}</span></div>}
                     {c.pago_entrada > 0 && <div className="d-flex justify-content-between small"><span>Pago na entrada</span><span>-{moeda(c.pago_entrada)}</span></div>}
                     <div className="d-flex justify-content-between fs-3 fw-bold"><span>A pagar</span><span>{moeda(aPagar)}</span></div>
@@ -157,8 +159,9 @@ export default function EstadiaSaida({ eu, opcoes, id, onVoltar, onFeito }) {
 
                     {c.a_pagar > 0 ? (
                         <div className="d-grid gap-2 mt-3">
-                            <button type="button" className="btn btn-primary btn-lg" disabled={!perdidoOk} onClick={() => { setDestino('pago'); setForma(null); setEtapa('forma') }}>Pagar agora</button>
-                            <button type="button" className="btn btn-outline-primary btn-lg" disabled={!perdidoOk} onClick={() => { setDestino('conta'); setEtapa('conta') }}>Na conta de um cliente</button>
+                            <button type="button" className="btn btn-primary btn-lg" disabled={!perdidoOk} onClick={() => { setDestino('pago'); setForma(null); setEtapa('forma') }}>{e.valet ? 'Motorista paga agora' : 'Pagar agora'}</button>
+                            <button type="button" className="btn btn-outline-primary btn-lg" disabled={!perdidoOk} onClick={() => { setDestino('conta'); setEtapa('conta') }}>{e.conta_padrao ? `Na conta de ${e.conta_padrao.nome}` : 'Na conta de um cliente'}</button>
+                            {e.valet && !(e.pago_entrada > 0) && <button type="button" className="btn btn-outline-secondary btn-lg" disabled={!perdidoOk || enviando} onClick={() => finalizar({ destino: 'sem_cobranca' })}>Sem cobrança</button>}
                             {e.mensalista && <button type="button" className="btn btn-outline-secondary btn-lg" disabled={!perdidoOk || enviando} onClick={() => { setDestino('mensalista'); finalizar({ destino: 'mensalista' }) }}>Mensalista (sem cobrar)</button>}
                         </div>
                     ) : (

@@ -19,13 +19,16 @@ use Illuminate\Support\Facades\DB;
  *   uma conta que já foi contada.
  * - "caixa": o dinheiro que entrou (pagamentos confirmados) e o que saiu (despesas pagas) no mês.
  * Nos dois, a taxa de cartão/maquininha dos recebimentos do mês entra como despesa.
+ * Imposto Retido no Tomador (o cliente recolhe o ISS/federais da nota e paga a menos) tem linha própria, abatendo
+ * a receita: o crédito que a nota gerou (menos o débito, se a nota foi cancelada depois de o crédito ser usado).
+ * Na referência, pela data da ordem (a da nota); no caixa, pelo pagamento em que o crédito foi usado.
  *
  * Fluxo de caixa: por dia, o que entrou e saiu (realizado) e, dos dias à frente, o que está para
  * receber (ordens em aberto pelo vencimento, cartão a cair) e para pagar (contas a pagar abertas).
  */
 class Resultado
 {
-    private const RECEITA_POR_TIPO = ['mensalidade' => 'receita_mensalidade', 'estadia' => 'receita_estadia', 'servico' => 'receita_servico'];
+    private const RECEITA_POR_TIPO = ['mensalidade' => 'receita_mensalidade', 'estadia' => 'receita_estadia', 'servico' => 'receita_servico', 'contrato' => 'receita_contrato'];
 
     private static function empresa(): int
     {
@@ -61,6 +64,20 @@ class Resultado
             ->whereBetween('p.recebido_em', [$de.' 00:00:00', $ate.' 23:59:59'])->sum('a.valor'), 2);
     }
 
+    /** Imposto Retido no Tomador no mês, já com sinal (crédito usado: negativo; débito da nota cancelada: positivo) */
+    private static function retidoNoTomador(string $ym, string $regime): float
+    {
+        [$de, $ate] = self::limites($ym);
+        if ($regime === 'caixa') {
+            return round((float) DB::table('pagamento_itens as i')->join('pagamentos as p', 'p.id', '=', 'i.pagamento_id')->join('ordens_servico as o', 'o.id', '=', 'i.ordem_id')
+                ->where('p.empresa_id', self::empresa())->where('p.situacao', 'confirmado')->whereBetween('p.recebido_em', [$de.' 00:00:00', $ate.' 23:59:59'])
+                ->whereNotNull('o.retencao_nfse_id')->sum('i.valor'), 2);
+        }
+
+        return round((float) DB::table('ordens_servico')->where('empresa_id', self::empresa())->where('situacao', '<>', 'cancelada')
+            ->whereNotNull('retencao_nfse_id')->whereBetween('data', [$de, $ate])->sum(DB::raw(OrdemServico::SQL_VALOR)), 2);
+    }
+
     /** estornos (devoluções) a clientes no mês, pelo dia em que o dinheiro saiu (só no olhar de caixa) */
     private static function estornosCaixa(string $ym): float
     {
@@ -80,6 +97,7 @@ class Resultado
             $linhas = DB::table('pagamento_itens as i')->join('pagamentos as p', 'p.id', '=', 'i.pagamento_id')->join('ordens_servico as o', 'o.id', '=', 'i.ordem_id')
                 ->where('p.empresa_id', $e)->where('p.situacao', 'confirmado')->whereBetween('p.recebido_em', [$de.' 00:00:00', $ate.' 23:59:59'])
                 ->where(fn ($w) => $w->where('o.tipo', '<>', 'debito')->orWhere('o.descricao', '<>', self::MULTA_JUROS))
+                ->whereNull('o.retencao_nfse_id')   // linha própria
                 ->groupBy('o.tipo')->selectRaw('o.tipo, SUM(i.valor) AS total')->pluck('total', 'tipo');
             foreach ($linhas as $tipo => $v) {
                 $chave = self::RECEITA_POR_TIPO[$tipo] ?? 'receita_outras';
@@ -87,8 +105,8 @@ class Resultado
             }
             // pagamento sem ordem (ou crédito que sobrou): o que não foi distribuído vai para "outras"
             $bruto = (float) DB::table('pagamentos')->where('empresa_id', $e)->where('situacao', 'confirmado')->whereBetween('recebido_em', [$de.' 00:00:00', $ate.' 23:59:59'])->sum('valor');
-            // multa/juros e descontos têm linha própria: não entram no "resto"
-            $resto = round($bruto - array_sum($tot) - self::multaJuros($ym) + self::descontosCaixa($ym), 2);
+            // multa/juros, descontos e Imposto Retido no Tomador têm linha própria: não entram no "resto"
+            $resto = round($bruto - array_sum($tot) - self::multaJuros($ym) + self::descontosCaixa($ym) - self::retidoNoTomador($ym, 'caixa'), 2);
             if (abs($resto) >= 0.01) {
                 $tot['receita_outras'] = ($tot['receita_outras'] ?? 0) + $resto;
             }
@@ -207,6 +225,10 @@ class Resultado
         $desconto = $regime === 'referencia' ? self::descontos($ym) : self::descontosCaixa($ym);
         if ($desconto > 0) {
             $receitas[] = ['id' => 'descontos', 'codigo' => '', 'nome' => '(−) Descontos dados', 'nivel' => 1, 'valor' => -$desconto, 'tem_filhas' => false];
+        }
+        $retido = self::retidoNoTomador($ym, $regime);
+        if (abs($retido) >= 0.01) {
+            $receitas[] = ['id' => 'retido_tomador', 'codigo' => '', 'nome' => '(−) Imposto Retido no Tomador', 'nivel' => 1, 'valor' => $retido, 'tem_filhas' => false];
         }
         $estornos = $regime === 'caixa' ? self::estornosCaixa($ym) : 0;
         if ($estornos > 0) {
