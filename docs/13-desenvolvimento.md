@@ -88,7 +88,7 @@ routes/console.php        agendamentos (backup diário, contas fixas, Inter, Wha
 
 ## Testes
 
-- Rodam num banco MySQL separado, `erp_teste` (e `erp_teste_legado` para a importação). Criar os dois vazios no phpMyAdmin uma vez.
+- Rodam num banco MySQL separado, `saas_teste` (e `saas_teste_legado` para a importação), só do SaaS: o ERP Local usa o `erp_teste` e, no mesmo banco, os testes de um apagam as tabelas do outro. Criar os dois vazios no phpMyAdmin uma vez.
 - `php artisan test` roda todos. Hoje: 383 testes, mais os do JavaScript (`npm run test:js`: tarifador e PIN do celular contra o PHP, e os formatos de `lib/formato.js`) (Banco Inter com a API simulada, isolamento entre empresas, rotas, login, permissões, usuários e níveis, clientes, veículos, mensalidades, cadastro público, configurações, tarifador com as tabelas do Local, dinheiro: geração, primeira cobrança, baixa, estorno, cobranças, extrato; estadias, convênios e vendas; importação e comparação).
 - Regra de dinheiro nova: escrever o teste com casos reais antes de ligar na tela.
 

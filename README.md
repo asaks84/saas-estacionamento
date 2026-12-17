@@ -29,7 +29,7 @@ Tudo em [`docs/`](docs/README.md): visão, modelo de dados, regras de negócio, 
 
 Precisa de PHP 8.3 (o do WAMP), Composer, Node.js e Git.
 
-1. **Bancos.** No phpMyAdmin, crie três bancos vazios com o agrupamento `utf8mb4_unicode_ci`: `saas` (o sistema), `erp_teste` e `erp_teste_legado` (testes automáticos).
+1. **Bancos.** No phpMyAdmin, crie três bancos vazios com o agrupamento `utf8mb4_unicode_ci`: `saas` (o sistema), `saas_teste` e `saas_teste_legado` (testes automáticos).
 2. **Instalar** (no terminal, dentro de `C:\wamp64\www\saas`):
    ```
    composer install

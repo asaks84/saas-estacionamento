@@ -4,6 +4,13 @@ Alterações do sistema, da mais nova para a mais antiga. Um bloco por dia (`## 
 
 ---
 
+## 17/12/2026
+
+### Banco de teste próprio do SaaS
+
+- Os testes passam a usar `saas_teste` e `saas_teste_legado` (criados no MySQL do WAMP, `utf8mb4_unicode_ci`); o `erp_teste` fica só para o ERP Local. Motivo: os dois rodando ao mesmo tempo no mesmo banco apagavam as tabelas um do outro.
+- `phpunit.xml`, `CLAUDE.md`, `README.md`, `docs/13-desenvolvimento.md`, `docs/saas/02-decisoes.md`.
+
 ## 16/12/2026
 
 ### Trazido do ERP Local: 37 commits de 30/11 a 16/12

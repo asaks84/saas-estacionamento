@@ -52,7 +52,7 @@ Organização, versões e o passo a passo de cada tela nova: `docs/13-desenvolvi
 - **Fatura de cartão:** só por `App\Servicos\Cartoes`. A conta a pagar da fatura (`despesas.fatura_id`) não entra no resultado; entram as compras (`fatura_itens`). Não alterar o valor dessa conta à mão.
 - **Datas na tela:** sempre pelo componente `CampoData` (digitação dd/mm/aaaa + calendário próprio em pt-BR); nunca `<input type="date">`.
 - **Operação (módulo Estacionamento, `App\Modulos\Estacionamento\Servicos`):** estadia por `Estadias` (entrar, calcular, sair, cancelar); tabela de estadia vigente por `Tarifas::vigente()`; venda de lavagem/serviço por `Vendas::vender()`; divisão com convênio só por `Convenios::dividir()`; pagamento na hora por `Baixa::receberNaHora()` (núcleo).
-- Rodar `php artisan test` antes de entregar (suítes Unit, Feature e Modulos); banco de teste `erp_teste`.
+- Rodar `php artisan test` antes de entregar (suítes Unit, Feature e Modulos); banco de teste `saas_teste` (o `erp_teste` é do ERP Local).
 - O Cauê roda os comandos (composer, npm, artisan) no PC dele; as bibliotecas do PHP chegam a este ambiente por um zip da pasta `vendor` quando mudam (o site de pacotes do PHP é bloqueado aqui).
 
 ## Infraestrutura
